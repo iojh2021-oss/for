@@ -14,7 +14,8 @@ const PRESETS=[
   {n:'شب عمیق',v:{pal:'green',autoGain:true,gamma:1.9,clahe:.55,sharp:.4,stack:.75,contrast:1.1,brightness:5,trackMode:'both'}},
   {n:'حرارتی بنفش',v:{pal:'purple',autoGain:true,gamma:1.3,clahe:.3,sharp:.3,stack:.4,contrast:1.2,brightness:0,trackMode:'motion'}},
   {n:'ردیابی سایه',v:{pal:'white',autoGain:true,gamma:1.6,clahe:.8,sharp:.5,stack:.3,contrast:1.2,trackMode:'shadow',onlyMoving:true,trails:true}},
-  {n:'روز',v:{pal:'color',autoGain:false,gamma:1,clahe:0,sharp:0,stack:0,contrast:1,brightness:0,trackMode:'off'}}
+  {n:'روز',v:{pal:'color',autoGain:false,gamma:1,clahe:0,sharp:0,stack:0,contrast:1,brightness:0,trackMode:'off'}},
+  {n:'نگاتیو',v:{pal:'negative',res:1280,autoGain:false,gamma:1,clahe:0,sharp:.6,stack:0,contrast:1,brightness:0,invert:false,zoom:1,trackMode:'off'}}
 ];
 let P=Object.assign({},DEF);
 try{Object.assign(P,JSON.parse(localStorage.getItem('didehban-vision')||'{}'))}catch{}
@@ -102,7 +103,7 @@ function ctlSelect(g,k,label,opts){
 }
 function buildControls(){
   for(const id of['gImg','gTrk','gView'])$('#'+id).innerHTML='';
-  ctlSelect('img','res','کیفیت پردازش (سرعت در برابر جزئیات)',[[240,'سریع (۲۴۰)'],[320,'متعادل (۳۲۰)'],[480,'دقیق (۴۸۰)'],[640,'بسیار دقیق (۶۴۰)']]);
+  ctlSelect('img','res','کیفیت پردازش (سرعت در برابر جزئیات)',[[240,'سریع (۲۴۰)'],[320,'متعادل (۳۲۰)'],[480,'دقیق (۴۸۰)'],[640,'بسیار دقیق (۶۴۰)'],[960,'کیفیت بالا (۹۶۰)'],[1280,'کیفیت کامل (۱۲۸۰)']]);
   for(const s of SL.filter(x=>x[0]==='img'))ctlSlider(...s);
   for(const t of TG.filter(x=>x[0]==='img'))ctlToggle(...t);
   ctlSelect('trk','trackMode','حالت ردیابی',[['off','خاموش'],['motion','حرکت'],['shadow','سایه'],['both','هر دو']]);
@@ -141,7 +142,7 @@ function alloc(){
 }
 async function openCam(){
   closeCam();
-  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
+  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:P.res>=1280?1920:1280},height:{ideal:P.res>=1280?1080:720},frameRate:{ideal:30}},audio:false});
   S.video.srcObject=S.stream;await S.video.play();S.track=S.stream.getVideoTracks()[0];
   S.torch=false;$('#viTorch').setAttribute('aria-pressed',false);
   alloc();buildHW();S.running=true;S.last=performance.now();next();
@@ -285,7 +286,7 @@ function drawOverlay(){
 
 /* ---------- عکس، چراغ و رابط ---------- */
 async function snapshot(){
-  const c=document.createElement('canvas');c.width=main.width*2;c.height=main.height*2;const g=c.getContext('2d');
+  const c=document.createElement('canvas');const sc=main.width>=960?1:2;c.width=main.width*sc;c.height=main.height*sc;const g=c.getContext('2d');
   g.imageSmoothingQuality='high';g.drawImage(main,0,0,c.width,c.height);g.drawImage(ov,0,0,c.width,c.height);
   const name='didehban-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.png';
   const blob=await new Promise(r=>c.toBlob(r,'image/png'));if(!blob)return toast('ذخیره ممکن نشد');

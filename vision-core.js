@@ -13,10 +13,14 @@ function makeLut(stops){
   }
   return out;
 }
+// منحنی نگاتیو سیاه‌وسفید (مثل نمونه): روشنایی وارونه + S-منحنی نرم + کنتراست ملایم؛ جزئیات سایه و روشن حفظ می‌شود
+function makeCurveLut(fn){const out=new Uint8ClampedArray(768);for(let i=0;i<256;i++){const v=fn(i/255)*255;out[i*3]=out[i*3+1]=out[i*3+2]=v}return out}
+const negCurve=t=>{const g=1-t,s=g*g*(3-2*g);return(s-.5)*1.18+.5};
 const PALETTES=[
   {id:'color',name:'رنگی (عادی)',lut:null},
   {id:'white',name:'سفید-داغ',lut:makeLut([[0,[0,0,0]],[1,[255,255,255]]])},
   {id:'black',name:'سیاه-داغ',lut:makeLut([[0,[255,255,255]],[1,[0,0,0]]])},
+  {id:'negative',name:'نگاتیو (سیاه‌وسفید)',lut:makeCurveLut(negCurve)},
   {id:'green',name:'دید شب سبز',lut:makeLut([[0,[0,4,0]],[.5,[10,140,30]],[1,[190,255,190]]])},
   {id:'red',name:'دید شب قرمز',lut:makeLut([[0,[0,0,0]],[.5,[140,0,0]],[1,[255,120,100]]])},
   {id:'amber',name:'کهربایی',lut:makeLut([[0,[10,4,0]],[.5,[150,80,0]],[1,[255,220,140]]])},

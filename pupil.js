@@ -327,13 +327,15 @@ $('#pSel').onchange=e=>{ST.pid=e.target.value?+e.target.value:null;loadHist()};
 $('#pAdd').onclick=async()=>{const n=(prompt('نام فرد:')||'').trim();if(!n)return;ST.pid=await DB.addProfile(n);await refreshProfiles();loadHist()};
 $('#pDel').onclick=async()=>{if(!ST.pid)return;if(!confirm('پروفایل و همه‌ی اسکن‌هایش حذف شود؟'))return;await DB.delProfile(ST.pid);ST.pid=null;await refreshProfiles();loadHist()};
 async function setMode(m){
-  if(ST.scanning)return;ST.mode=m;
+  if(ST.scanning)return;const prev=ST.mode;ST.mode=m;
   $('#mFront').setAttribute('aria-pressed',m==='front');$('#mRear').setAttribute('aria-pressed',m==='rear');
   $('#pMsg').textContent=m==='front'
     ?'گوشی را ۲۵ تا ۳۵ سانتی‌متر جلوی صورت، هم‌سطح چشم نگه دار. روشنایی صفحه حداکثر، نور اتاق کم (نه تاریک کامل). هنگام اسکن به نقطه‌ی بالای صفحه نگاه کن و پلک نزن.'
     :'گوشی را ۲۵ تا ۳۵ سانتی‌متر جلوی صورت فرد نگه دار، هم‌سطح چشم‌ها و رو به دوربین پشت. نور محیط کم باشد. چراغ در میانه‌ی اسکن ۳ ثانیه روشن می‌شود. اگر فرد پلک می‌زند، دوباره بسنج.';
   ST.readySince=0;
-  try{await openCam();ST.running=true;next()}catch{$('#pMsg').textContent='دسترسی دوربین داده نشد.'}
+  try{await openCam();ST.running=true;next()}catch{
+    if(m!==prev){ST.mode=prev;$('#mFront').setAttribute('aria-pressed',prev==='front');$('#mRear').setAttribute('aria-pressed',prev==='rear');try{await openCam();ST.running=true;next()}catch{}}
+    $('#pMsg').textContent='دسترسی دوربین داده نشد.'}
 }
 $('#mFront').onclick=()=>setMode('front');$('#mRear').onclick=()=>setMode('rear');
 $('#pGo').onclick=scan;$('#pAgain').onclick=()=>{$('#pRes').classList.remove('on');app.scrollTo(0,0)};$('#pSave').onclick=save;

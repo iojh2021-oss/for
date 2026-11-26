@@ -2,6 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#170f0e">
 <meta name="color-scheme" content="dark">
@@ -228,20 +229,28 @@ const off=document.createElement('canvas');off.width=W;off.height=H;
 const octx=off.getContext('2d',{willReadFrequently:true});
 const camCtx=$('#cam').getContext('2d');const outImg=camCtx.createImageData(W,H);
 const cur=new Float32Array(W*H);
-let cStream=null,cTrack=null,cTimer=null,lastFrame=0;
-async function startCam(){
-  if(S.c.on)return;
+let cStream=null,cTrack=null,cTimer=null,lastFrame=0,camPending=null,camGen=0;
+// فراخوانی همزمان (چراغ/نبض/شروع پایش) یک استریم می‌سازد؛ توقف در میانهٔ باز شدن، استریم را رها می‌کند
+function startCam(){
+  if(S.c.on)return Promise.resolve();
+  if(camPending)return camPending;
+  camPending=startCamInner().finally(()=>{camPending=null});return camPending;
+}
+async function startCamInner(){
+  const g=camGen;
   try{
-    cStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
-    vid.srcObject=cStream;await vid.play();
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
+    if(g!==camGen){st.getTracks().forEach(t=>t.stop());return}
+    cStream=st;vid.srcObject=cStream;await vid.play();
     cTrack=cStream.getVideoTracks()[0];
     Object.assign(S.c,{on:true,bg:null,noise:null,nn:0,px:null,persist:0,score:0});
     lastFrame=now();
+    clearTimeout(cTimer);
     const loop=()=>{frame();cTimer=setTimeout(loop,S.mode==='pulse'?33:(S.eco?170:66))};loop();
   }catch{S.c.note='دسترسی دوربین داده نشد'}
 }
 function stopCam(){
-  clearTimeout(cTimer);if(cStream)cStream.getTracks().forEach(t=>t.stop());
+  camGen++;clearTimeout(cTimer);if(cStream)cStream.getTracks().forEach(t=>t.stop());
   cStream=cTrack=null;S.c.on=false;S.torch=false;syncBtns();
 }
 function frame(){

@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p mp/wasm
-V=$(curl -fsSL "https://data.jsdelivr.com/v1/packages/npm/@mediapipe/tasks-vision/resolved?specifier=latest" | grep -oE '"version": ?"[^"]+"' | head -1 | cut -d'"' -f4)
+# برای ساخت تکرارپذیر: MP_VERSION=x.y.z sh fetch-mp.sh (بدون آن آخرین نسخه گرفته می‌شود)
+V=$(curl -fsSL "https://data.jsdelivr.com/v1/packages/npm/@mediapipe/tasks-vision/resolved?specifier=${MP_VERSION:-latest}" | grep -oE '"version": ?"[^"]+"' | head -1 | cut -d'"' -f4)
 [ -n "$V" ] || { echo "نسخه پیدا نشد"; exit 1; }
 echo "نسخه: $V"
 curl -fsSL "https://data.jsdelivr.com/v1/packages/npm/@mediapipe/tasks-vision@$V?structure=flat" \

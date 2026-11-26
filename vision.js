@@ -8,7 +8,7 @@ const fa=(n,d=0)=>(+n).toFixed(d).replace(/\d/g,x=>'۰۱۲۳۴۵۶۷۸۹'[x]).re
 const clamp=(x,a,b)=>x<a?a:x>b?b:x;
 
 /* ---------- تنظیمات ---------- */
-const DEF={pal:'purple',res:320,autoGain:true,brightness:0,contrast:1,gamma:1.4,clahe:.4,sharp:.3,stack:.4,invert:false,zoom:1,
+const DEF={pal:'purple',res:320,autoGain:true,brightness:0,contrast:1,gamma:1.4,clahe:.4,sharp:.3,stack:.4,invert:false,zoom:1,upside:false,upMode:'rot',
   trackMode:'both',sens:5,minArea:.3,shadowThr:22,onlyMoving:true,trail:30,tau:3,boxes:true,trails:true,labels:true,alert:false,grid:false,cross:false,hist:false};
 const PRESETS=[
   {n:'شب عمیق',v:{pal:'green',autoGain:true,gamma:1.9,clahe:.55,sharp:.4,stack:.75,contrast:1.1,brightness:5,trackMode:'both'}},
@@ -66,6 +66,7 @@ app.innerHTML=`<div class="in">
  <div class="viStage" id="viStage"><canvas id="viMain"></canvas><canvas id="viOv"></canvas><span id="viStat">…</span></div>
  <div class="viChips" id="viChips" role="group" aria-label="پالت رنگی"></div>
  <div class="viRow"><button id="viFlip">جلو / عقب</button><button id="viTorch" aria-pressed="false">چراغ</button><button id="viFreeze" aria-pressed="false">ثابت</button><button id="viSnap">عکس</button></div>
+  <div class="viRow" style="grid-template-columns:1fr"><button id="viUpside" aria-pressed="false">وارونه‌سازی تصویر (دید اولیهٔ چشم)</button></div>
  <div class="viPre" id="viPre"></div>
  <details open><summary>تصویر و تقویت شب</summary><div id="gImg"></div></details>
  <details><summary>ردیابی حرکت و سایه</summary><div id="gTrk"></div></details>
@@ -98,7 +99,7 @@ function ctlSelect(g,k,label,opts){
   const d=document.createElement('label');d.className='viSel';const s=document.createElement('span');s.textContent=label;
   const sel=document.createElement('select');sel.dataset.k=k;
   for(const[v,t]of opts){const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)}
-  sel.value=String(P[k]);sel.onchange=()=>{P[k]=isNaN(+sel.value)?sel.value:+sel.value;save();if(k==='res')alloc()};
+  sel.value=String(P[k]);sel.onchange=()=>{P[k]=isNaN(+sel.value)?sel.value:+sel.value;save();if(k==='res'||k==='upMode')alloc();if(k==='res')tuneRes()};
   d.append(s,sel);$('#g'+g[0].toUpperCase()+g.slice(1)).appendChild(d);
 }
 function buildControls(){
@@ -110,6 +111,8 @@ function buildControls(){
   for(const s of SL.filter(x=>x[0]==='trk'))ctlSlider(...s);
   for(const t of TG.filter(x=>x[0]==='trk'))ctlToggle(...t);
   for(const t of TG.filter(x=>x[0]==='view'))ctlToggle(...t);
+  ctlSelect('view','upMode','نوع وارونگی',[['rot','چرخش ۱۸۰° (مثل تصویر شبکیه)'],['vert','فقط بالا↔پایین']]);
+  syncUp();
   // چیپ‌های پالت
   const ch=$('#viChips');ch.innerHTML='';
   for(const p of PALETTES){
@@ -121,7 +124,7 @@ function buildControls(){
     ch.appendChild(b);
   }
   const pr=$('#viPre');pr.innerHTML='';
-  for(const p of PRESETS){const b=document.createElement('button');b.textContent=p.n;b.onclick=()=>{Object.assign(P,p.v);save();buildControls();alloc();toast('پیش‌تنظیم «'+p.n+'» اعمال شد')};pr.appendChild(b)}
+  for(const p of PRESETS){const b=document.createElement('button');b.textContent=p.n;b.onclick=()=>{Object.assign(P,p.v);save();buildControls();alloc();tuneRes();toast('پیش‌تنظیم «'+p.n+'» اعمال شد')};pr.appendChild(b)}
 }
 
 /* ---------- دوربین ---------- */
@@ -146,6 +149,11 @@ async function openCam(){
   S.video.srcObject=S.stream;await S.video.play();S.track=S.stream.getVideoTracks()[0];
   S.torch=false;$('#viTorch').setAttribute('aria-pressed',false);
   alloc();buildHW();S.running=true;S.last=performance.now();next();
+}
+// کیفیت ۱۲۸۰ از خود دوربین ۱۹۲۰×۱۰۸۰ می‌خواهد؛ بدون باز و بسته‌کردن دوباره‌ی دوربین
+function tuneRes(){
+  if(!S.track||!S.track.applyConstraints)return;const hi=P.res>=1280;
+  S.track.applyConstraints({width:{ideal:hi?1920:1280},height:{ideal:hi?1080:720}}).catch(()=>{});
 }
 function closeCam(){
   S.running=false;S.gen++;
@@ -194,12 +202,13 @@ function frame(now){
     if(vw&&Math.abs(vw/vh-S.aspect)>.01)alloc();
     if(!S.frozen)process(dt,vw,vh);
     drawOverlay();
-  }catch(e){S.err=e}
+  }catch(e){S.err=e;if(window.__dbg)console.error(e);if(!S.errShown){S.errShown=true;toast('خطا در پردازش تصویر')}}
   S.ms=S.ms*.9+(performance.now()-t0)*.1;next();
 }
 function process(dt,vw,vh){
   const{W,H}=S,n=B.n,z=P.zoom,sw=vw/z,sh=vh/z;
-  wctx.save();if(S.facing==='user'){wctx.translate(W,0);wctx.scale(-1,1)}
+  const up=!!P.upside,sx=(S.facing==='user'?-1:1)*(up&&P.upMode!=='vert'?-1:1),sy=up?-1:1;   // وارونگی پیش از همهٔ فیلترها اعمال می‌شود
+  wctx.save();if(sx<0||sy<0){wctx.translate(sx<0?W:0,sy<0?H:0);wctx.scale(sx,sy)}
   wctx.drawImage(S.video,(vw-sw)/2,(vh-sh)/2,sw,sh,0,0,W,H);wctx.restore();
   const d=wctx.getImageData(0,0,W,H).data;
   if(!B.aR){B.aR=new Float32Array(n);B.aG=new Float32Array(n);B.aB=new Float32Array(n);for(let i=0,p=0;i<n;i++,p+=4){B.aR[i]=d[p];B.aG[i]=d[p+1];B.aB[i]=d[p+2]}}
@@ -301,10 +310,21 @@ async function snapshot(){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
 }
-$('#viFlip').onclick=async()=>{S.facing=S.facing==='user'?'environment':'user';try{await openCam()}catch{toast('دسترسی دوربین ممکن نشد')}};
+$('#viFlip').onclick=async()=>{
+  const prev=S.facing;S.facing=prev==='user'?'environment':'user';
+  try{await openCam()}catch{S.facing=prev;toast('این دوربین در دسترس نیست؛ به دوربین قبلی برگشت');try{await openCam()}catch{toast('دسترسی دوربین ممکن نشد')}}
+};
 $('#viTorch').onclick=async()=>{
   if(!S.hasTorch)return toast('این دوربین چراغ ندارد یا مرورگر اجازه نمی‌دهد');
   const on=!S.torch;if(await applyAdv({torch:on})){S.torch=on;$('#viTorch').setAttribute('aria-pressed',on)}
+};
+function syncUp(){const b=$('#viUpside');if(b)b.setAttribute('aria-pressed',!!P.upside)}
+$('#viUpside').onclick=()=>{
+  // اگر تصویر «ثابت» است، همان فریم نمایش‌داده‌شده وارونه می‌شود (alloc بوم را پاک می‌کند)
+  let keep=null;if(S.frozen&&main.width){keep=document.createElement('canvas');keep.width=main.width;keep.height=main.height;keep.getContext('2d').drawImage(main,0,0)}
+  P.upside=!P.upside;save();syncUp();alloc();
+  if(keep){const rot=P.upMode!=='vert';mctx.save();mctx.translate(rot?S.W:0,S.H);mctx.scale(rot?-1:1,-1);mctx.drawImage(keep,0,0);mctx.restore()}
+  toast(P.upside?'تصویر وارونه شد (سقف پایین، زمین بالا)':'تصویر به حالت عادی برگشت');
 };
 $('#viFreeze').onclick=()=>{S.frozen=!S.frozen;$('#viFreeze').setAttribute('aria-pressed',S.frozen)};
 $('#viSnap').onclick=snapshot;

@@ -1,5 +1,5 @@
-const V='didehban-v10';
-const FILES=['./','index.html','manifest.json','icon.svg','pupil-core.js','pupil.js','anomaly-core.js','anomaly.js','vision-core.js','vision.js','mosquito-core.js','mosquito.js'];
+const V='didehban-v11';
+const FILES=['./','index.html','manifest.json','icon.svg','pupil-core.js','pupil.js','anomaly-core.js','anomaly.js','vision-core.js','vision.js','mosquito-core.js','mosquito.js','radiation-core.js','radiation.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))));self.clients.claim()});
 self.addEventListener('fetch',e=>{

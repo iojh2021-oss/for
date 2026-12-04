@@ -38,6 +38,8 @@ button{font:inherit;color:inherit}
 .radarWrap{position:relative;width:100%;max-width:420px;margin:0 auto}
 #radar{width:100%;aspect-ratio:1;display:block}
 .fwd{position:absolute;top:2px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--dim)}
+.hdg{margin:6px 0 0;text-align:center;font-size:15px;color:var(--bone);min-height:1.5em}
+.hdg b{color:var(--amber)}
 
 .view{position:relative;border:1px solid var(--rust);border-radius:10px;overflow:hidden}
 .view canvas{width:100%;display:block;image-rendering:pixelated;aspect-ratio:80/64;background:#000}
@@ -93,6 +95,7 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <canvas id="radar"></canvas>
     <span class="fwd">جلو (جهت دوربین)</span>
   </section>
+  <p id="hdg" class="hdg" aria-live="off"></p>
 
   <section id="viewWrap" class="view" hidden>
     <canvas id="cam" width="80" height="64"></canvas>
@@ -113,6 +116,8 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <button id="bEco" aria-pressed="false">کم‌مصرف</button>
     <button id="bView" aria-pressed="false">دید شب</button>
     <button id="bPulse">بررسی نبض</button>
+    <button id="bHap" aria-pressed="true">لرزش راهنما</button>
+    <button id="bCal">کالیبراسیون دوباره</button>
     <button id="bLog">گزارش</button>
   </nav>
 
@@ -152,7 +157,9 @@ const S={run:false,silent:false,eco:false,sens:1,mode:'watch',calibUntil:0,
   a:{on:false,score:0,base:null,mbase:null,ex:0,mute:0,note:'خاموش',n:0},
   c:{on:false,score:0,bg:null,noise:null,nn:0,px:null,py:null,pt:0,persist:0,bear:0,size:0,speed:0,shake:false,note:'خاموش'},
   v:{on:false,score:0,buf:[],g0:9.8,rms:0,freq:0,mute:0,note:'خاموش',last:0},
-  threat:0,level:0,lastAlert:0,blips:[],torch:false,showView:false};
+  threat:0,level:0,lastAlert:0,blips:[],torch:false,showView:false,
+  hap:true,lastPoint:0,cal:null,hd:{on:false,ok:false,h:0,t:0,jit:null,note:''}};
+try{if(localStorage.getItem('didehban-hap')==='0')S.hap=false}catch{}
 const LV=[
   {w:'امن',adv:'نشانه‌ای دیده نشد. ساکت بمان؛ پایش ادامه دارد.',c:'--bone',vib:null},
   {w:'مشکوک',adv:'ناهنجاری ضعیف. صدا و نور تولید نکن و منبع را زیر نظر بگیر.',c:'--amber',vib:[80]},
@@ -181,6 +188,8 @@ function beep(l){
   }catch{}
 }
 function buzz(p){if(p&&navigator.vibrate){navigator.vibrate(p);S.v.mute=now()+2}}
+/* لرزش راهنما (شروع، پایان کالیبراسیون، جهت‌یابی)؛ هشدارهای سطح‌دار همیشه با buzz می‌لرزند */
+function hap(p,mute=.6){if(S.hap&&navigator.vibrate){try{navigator.vibrate(p)}catch{}S.v.mute=Math.max(S.v.mute,now()+mute)}}
 let wake=null;
 async function lockScreen(){try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch{}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.run)lockScreen()});
@@ -286,7 +295,7 @@ function frame(){
     const slow=C.speed>.015&&C.speed<.2;
     const target=clamp(clamp(n/20)*.75*(slow?1:.8)+clamp(C.persist/15)*.3);
     C.score=Math.max(target,C.score-dt*.35);
-    S.blips.push({a:C.bear,r:clamp(.9-frac*2.2,.2,.9),l:1});if(S.blips.length>60)S.blips.shift();
+    S.blips.push({a:C.bear,w:compassOk()?S.hd.h*Math.PI/180+C.bear:null,r:clamp(.9-frac*2.2,.2,.9),l:1});if(S.blips.length>60)S.blips.shift();
     C.note=(C.speed<.015?'تکان آهسته':slow?'گام‌برداشتن / لنگیدن':'حرکت سریع')+' '+(C.bear<-.12?'سمت چپ':C.bear>.12?'سمت راست':'روبه‌رو');
   }else{
     C.px=null;C.persist=Math.max(0,C.persist-dt*2);
@@ -345,10 +354,76 @@ function vibTick(){
   V.note=V.score>.2?'لرزش ریتمیک شبیه قدم (حدود '+fa(pf*60)+' قدم در دقیقه)':'زمین ساکن';
 }
 
+/* ---------- قطب‌نما ---------- */
+const CC=()=>window.CompassCore;
+let hf=null,oriAbs=false,oriT=null;
+const compassOk=()=>S.hd.on&&S.hd.ok&&now()-S.hd.t<1.5;
+function onOri(e,abs){
+  const C=CC();if(!C||!hf)return;
+  let al=e.alpha;
+  if(e.webkitCompassHeading!=null&&isFinite(e.webkitCompassHeading))al=C.norm(360-e.webkitCompassHeading);
+  else if(!abs&&e.absolute!==true)return;   // آلفای نسبی، قطب‌نما نیست
+  if(abs)oriAbs=true;else if(oriAbs)return;
+  const h=hf.push(al,e.beta,e.gamma);if(h==null)return;
+  const H=S.hd;H.h=h;H.t=now();H.ok=true;H.jit=hf.jitter();
+}
+const oriAbsH=e=>onOri(e,true),oriRelH=e=>onOri(e,false);
+async function startCompass(){
+  const C=CC();
+  if(!C){S.hd.note='قطب‌نما در این نسخه نیست';return}
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+      if(await DeviceOrientationEvent.requestPermission()!=='granted')throw 0;
+    }
+  }catch{S.hd.note='دسترسی قطب‌نما داده نشد';return}
+  hf=new C.HeadingFilter();oriAbs=false;Object.assign(S.hd,{on:true,ok:false,t:0,jit:null,note:''});
+  window.addEventListener('deviceorientationabsolute',oriAbsH);
+  window.addEventListener('deviceorientation',oriRelH);
+  oriT=setTimeout(()=>{if(S.hd.on&&!S.hd.ok)S.hd.note='قطب‌نما در دسترس نیست'},3000);
+}
+function stopCompass(){
+  clearTimeout(oriT);window.removeEventListener('deviceorientationabsolute',oriAbsH);window.removeEventListener('deviceorientation',oriRelH);
+  S.hd.on=false;S.hd.ok=false;hf=null;
+}
+function srcDir(){
+  const b=S.blips[S.blips.length-1],C=CC();
+  return(b&&b.w!=null&&C&&compassOk())?' (حدود '+C.cardinal(b.w*180/Math.PI)+')':'';
+}
+
+/* ---------- کالیبراسیون ---------- */
+// کالیبراسیون وقتی تمام می‌شود که ۸ ثانیه‌ی «ساکن» جمع شده باشد؛ حرکت گوشی زمان را نمی‌شمارد (حداکثر ۲۵ ثانیه)
+const CAL_NEED=8,CAL_MAX=25;
+function beginCal(){const t=now();S.cal={t0:t,last:t,st:0,mv:0,done:false,jmax:0,q:'',moving:false};S.calibUntil=t+CAL_NEED}
+const calProg=()=>S.cal?Math.min(1,S.cal.st/CAL_NEED):1;
+function calTick(t){
+  const c=S.cal;if(!c||c.done)return;
+  const dt=Math.min(.5,Math.max(0,t-c.last));c.last=t;
+  c.moving=S.v.rms>.6||S.c.shake;
+  if(c.moving)c.mv+=dt;else c.st+=dt;
+  if(S.hd.on&&S.hd.jit!=null)c.jmax=Math.max(c.jmax,S.hd.jit);
+  if(c.st>=CAL_NEED||t-c.t0>=CAL_MAX)calDone(c);
+  else S.calibUntil=t+(CAL_NEED-c.st)+.05;
+}
+function calDone(c){
+  c.done=true;S.calibUntil=0;
+  const tot=c.st+c.mv,fr=tot>0?c.st/tot:0;
+  c.q=c.st<CAL_NEED?'ضعیف':fr>=.85?'خوب':'متوسط';
+  let msg='کالیبره شد. کیفیت: '+c.q;
+  if(c.q==='ضعیف')msg+=' — گوشی زیاد تکان خورد؛ «کالیبراسیون دوباره» را در جای ساکن بزن';
+  else if(S.hd.on&&c.jmax>8)msg+=' — قطب‌نما ناپایدار است؛ گوشی را به شکل ۸ بچرخان و از فلز و آهن‌ربا دور کن';
+  toast(msg);log('کالیبراسیون تمام شد (کیفیت '+c.q+')');
+  hap([40,70,40],1.5);
+}
+
 /* ---------- ترکیب سیگنال‌ها ---------- */
 const meter=$('#meterFill');
 function fuse(){
   if(!S.run)return;
+  calTick(now());
+  if(S.hap&&compassOk()&&now()>=S.calibUntil&&now()-S.lastPoint>2.5){
+    const C=CC();
+    for(const b of S.blips){if(b.w!=null&&b.l>.5&&Math.abs(C.diff(S.hd.h,b.w*180/Math.PI))<8){S.lastPoint=now();hap([18],.4);break}}
+  }
   const k=S.sens,a=clamp(S.a.score*k),c=clamp(S.c.score*k),v=clamp(S.v.score*k);
   let p=1-(1-a*.75)*(1-c*.85)*(1-v*.6);
   if([a,c,v].filter(x=>x>.3).length>=2)p=Math.min(1,p*1.25+.1);
@@ -381,9 +456,9 @@ function render(){
   document.body.classList.toggle('lv3',S.run&&S.level===3);
   if(!S.run)return;
   const calib=now()<S.calibUntil;
-  $('#state').textContent=calib?'کالیبره…':L.w;
-  $('#advice').textContent=calib?'ساکت و بی‌حرکت بایست تا صدا و نور محیط اندازه‌گیری شود.':
-    L.adv+((S.level>=2&&S.c.score>.3)?' منبع '+side()+'.':'');
+  $('#state').textContent=calib?'کالیبره… '+fa(calProg()*100)+'٪':L.w;
+  $('#advice').textContent=calib?(S.cal&&S.cal.moving?'گوشی یا محیط تکان می‌خورد؛ ثابت نگه دار. کالیبراسیون فقط وقتی پیش می‌رود که ساکن باشی.':'ساکت و بی‌حرکت بایست تا صدا و نور محیط اندازه‌گیری شود.'):
+    L.adv+((S.level>=2&&S.c.score>.3)?' منبع '+side()+srcDir()+'.':'');
   meter.style.width=Math.round(S.threat*100)+'%';
   for(const k of['a','c','v']){
     const li=$('li[data-k='+k+']');
@@ -396,6 +471,7 @@ function syncBtns(){
   $('#bStealth').setAttribute('aria-pressed',S.silent);
   $('#bTorch').setAttribute('aria-pressed',S.torch);
   $('#bEco').setAttribute('aria-pressed',S.eco);
+  $('#bHap').setAttribute('aria-pressed',S.hap);
   $('#bView').setAttribute('aria-pressed',S.showView);
   $('#viewWrap').hidden=!(S.showView&&S.run);
   document.body.classList.toggle('stealth',S.silent);
@@ -414,9 +490,36 @@ function radar(ts){
   for(let i=1;i<=4;i++){rg.beginPath();rg.arc(c,c,R*i/4,0,6.2832);rg.stroke()}
   rg.beginPath();rg.moveTo(c,c-R);rg.lineTo(c,c+R);rg.moveTo(c-R,c);rg.lineTo(c+R,c);rg.stroke();
   // میدان دید دوربین
-  const fov=32.5*Math.PI/180;
-  rg.globalAlpha=.14;rg.fillStyle=cssv('--amber');rg.beginPath();rg.moveTo(c,c);
-  rg.arc(c,c,R,-Math.PI/2-fov,-Math.PI/2+fov);rg.closePath();rg.fill();rg.globalAlpha=1;
+  // با قطب‌نما: شمال بالا ثابت است و ناحیه‌ی زرد با چرخش گوشی می‌چرخد؛ بدون قطب‌نما مثل قبل رو به بالا
+  const fov=32.5*Math.PI/180,hdOk=compassOk(),hr=hdOk?S.hd.h*Math.PI/180:0;
+  if(hdOk){
+    rg.strokeStyle=rust;rg.lineWidth=1;rg.beginPath();
+    for(let k=0;k<12;k++){const a=k*Math.PI/6,l=k%3?4:9;rg.moveTo(c+Math.sin(a)*(R-l),c-Math.cos(a)*(R-l));rg.lineTo(c+Math.sin(a)*R,c-Math.cos(a)*R)}
+    rg.stroke();
+    rg.fillStyle=bone;rg.font='bold 13px sans-serif';rg.textAlign='center';rg.textBaseline='middle';rg.globalAlpha=.75;
+    [['N',0],['E',90],['S',180],['W',270]].forEach(([L,d])=>{const a=d*Math.PI/180;rg.fillText(L,c+Math.sin(a)*(R-18),c-Math.cos(a)*(R-18))});
+    rg.globalAlpha=1;
+  }
+  rg.globalAlpha=hdOk?.3:.14;rg.fillStyle=cssv('--amber');rg.beginPath();rg.moveTo(c,c);
+  rg.arc(c,c,R,hr-Math.PI/2-fov,hr-Math.PI/2+fov);rg.closePath();rg.fill();rg.globalAlpha=1;
+  if(hdOk){ // پیکان جهتی که فرد رو به آن است
+    const ax=c+Math.sin(hr)*R*.4,ay=c-Math.cos(hr)*R*.4,px=Math.cos(hr)*6,py=Math.sin(hr)*6;
+    rg.strokeStyle=cssv('--amber');rg.fillStyle=cssv('--amber');rg.lineWidth=3;
+    rg.beginPath();rg.moveTo(c,c);rg.lineTo(ax,ay);rg.stroke();
+    rg.beginPath();rg.moveTo(c+Math.sin(hr)*R*.5,c-Math.cos(hr)*R*.5);rg.lineTo(ax+px,ay+py);rg.lineTo(ax-px,ay-py);rg.closePath();rg.fill();
+  }
+  // نوار پیشرفت کالیبراسیون
+  if(S.run&&now()<S.calibUntil){
+    rg.strokeStyle=cssv('--amber');rg.lineWidth=5;rg.globalAlpha=.9;rg.beginPath();
+    rg.arc(c,c,R*.88,-Math.PI/2,-Math.PI/2+6.2832*Math.max(.01,calProg()));rg.stroke();rg.globalAlpha=1;
+  }
+  { // متن جهت زیر رادار
+    const C=CC(),e=$('#hdg');let txt='';
+    if(S.run&&hdOk&&C){txt='جهت شما: '+fa(S.hd.h)+'° '+C.cardinal(S.hd.h)+((S.hd.jit!=null&&S.hd.jit>10)?' — قطب‌نما ناپایدار؛ گوشی را به شکل ۸ بچرخان':'')}
+    else if(S.run&&S.hd.note)txt=S.hd.note;
+    if(e&&S.hdTxt!==txt){S.hdTxt=txt;e.textContent=txt}
+    const f=$('.fwd');if(f)f.hidden=hdOk;
+  }
   // حلقه‌ی صدا
   if(S.run){
     const sc=S.a.score;rg.strokeStyle=sc>.25?sig:rust;rg.globalAlpha=.35+.65*sc;rg.lineWidth=2+sc*14;
@@ -437,7 +540,7 @@ function radar(ts){
   // نشانه‌ها
   for(let i=S.blips.length-1;i>=0;i--){
     const b=S.blips[i];b.l-=S.eco?.04:.014;if(b.l<=0){S.blips.splice(i,1);continue}
-    const x=c+Math.sin(b.a)*R*b.r,y=c-Math.cos(b.a)*R*b.r;
+    const ba=(hdOk&&b.w!=null)?b.w:b.a,x=c+Math.sin(ba)*R*b.r,y=c-Math.cos(ba)*R*b.r;
     rg.globalAlpha=b.l;rg.fillStyle=sig;rg.beginPath();rg.arc(x,y,3+(1-b.r)*8,0,6.2832);rg.fill();
   }
   rg.globalAlpha=1;rg.fillStyle=bone;rg.beginPath();rg.arc(c,c,5,0,6.2832);rg.fill();
@@ -514,18 +617,18 @@ function pulseDone(){
 /* ---------- شروع و توقف ---------- */
 async function start(){
   S.run=true;S.threat=0;S.level=0;S.blips=[];
-  S.calibUntil=now()+5;
+  beginCal();hap([60],2);
   Object.assign(S.a,{score:0,note:'…'});Object.assign(S.c,{score:0,note:'…'});Object.assign(S.v,{score:0,note:'…'});
   syncBtns();render();
   $('#state').textContent='کالیبره…';
   lockScreen();
   ac(); // اجازه‌ی صدا با لمس کاربر
-  await Promise.all([startAudio(),startCam(),startMotion()]);
+  await Promise.all([startAudio(),startCam(),startMotion(),startCompass()]);
   if(!S.a.on&&!S.c.on&&!S.v.on){toast('هیچ سنسوری در دسترس نبود. دسترسی‌ها را بررسی کن.');stop();return}
   log('پایش شروع شد');render();
 }
 function stop(){
-  S.run=false;S.level=0;S.threat=0;
+  S.run=false;S.level=0;S.threat=0;S.cal=null;S.calibUntil=0;stopCompass();
   clearTimeout(aTimer);clearInterval(vTimer);
   if(aStream)aStream.getTracks().forEach(t=>t.stop());
   window.removeEventListener('devicemotion',onMotion);
@@ -545,6 +648,8 @@ $('#go').onclick=()=>S.run?stop():start();
 $('#bStealth').onclick=()=>{S.silent=!S.silent;syncBtns();toast(S.silent?'بی‌صدا: فقط لرزش، صفحه کم‌نور':'صدای هشدار فعال شد')};
 $('#bEco').onclick=()=>{S.eco=!S.eco;syncBtns();toast(S.eco?'کم‌مصرف: پردازش کندتر، باتری بیشتر':'حالت عادی')};
 $('#bTorch').onclick=()=>setTorch(!S.torch);
+$('#bHap').onclick=()=>{S.hap=!S.hap;try{localStorage.setItem('didehban-hap',S.hap?'1':'0')}catch{}syncBtns();toast(S.hap?'لرزش راهنما روشن شد':'لرزش راهنما خاموش شد (هشدارهای خطر همچنان می‌لرزند)');if(S.hap)hap([30],.6)};
+$('#bCal').onclick=()=>{if(!S.run){toast('اول پایش را شروع کن');return}beginCal();S.threat=0;hap([40],2);toast('کالیبراسیون دوباره شروع شد؛ گوشی را ثابت نگه دار')};
 $('#bView').onclick=()=>{S.showView=!S.showView;syncBtns();if(S.showView&&!S.run)toast('اول پایش را شروع کن')};
 $('#sens').oninput=e=>{S.sens=+e.target.value};
 $('#bPulse').onclick=()=>{$('#pulseOut').textContent='';$('#pulseDlg').showModal()};
@@ -562,10 +667,11 @@ $('#lClear').onclick=()=>{LOG=[];try{localStorage.removeItem(LOGKEY)}catch{};$('
 setInterval(fuse,250);
 requestAnimationFrame(radar);
 syncBtns();
-window.__dh={running:()=>S.run,stop};
+window.__dh={running:()=>S.run,stop,state:S};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 </script>
+<script src="compass-core.js"></script>
 <script src="pupil-core.js"></script>
 <script src="pupil.js"></script>
 <script src="anomaly-core.js"></script>

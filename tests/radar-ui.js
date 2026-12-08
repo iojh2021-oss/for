@@ -46,7 +46,7 @@ const deg=r=>((r*180/Math.PI)%360+360)%360;
   await E.els['#go'].onclick();
   const S=window.__dh.state;
   ok('پایش شروع شد و لرزش شروع (۶۰ms) داده شد',S.run&&E.vib.some(v=>v.p[0]===60),JSON.stringify(E.vib));
-  ok('کالیبراسیون با نوار پیشرفت شروع شد',!!S.cal&&!S.cal.done&&E.els['#state']._t.startsWith('کالیبره'),E.els['#state']._t);
+  ok('کالیبراسیون خودکار با شروع پایش شروع شد (بدون دکمه) و نوار پیشرفت دارد',!!S.cal&&!S.cal.done&&E.els['#state']._t.startsWith('کالیبره'),E.els['#state']._t);
   // رو به شمال
   E.step(2,{alpha:0,beta:90,gamma:0});
   ok('قطب‌نما فعال شد',S.hd.ok&&Math.abs(S.hd.h)<2||Math.abs(S.hd.h-360)<2,S.hd.h.toFixed(1));
@@ -87,13 +87,19 @@ const deg=r=>((r*180/Math.PI)%360+360)%360;
   /* ===== بدون قطب‌نما (حالت قبلی بدون تغییر) ===== */
   E=makeEnv(false);await E.els['#go'].onclick();
   E.step(3);
+  ok('بدون قطب‌نما هم کالیبراسیون خودکار در حال انجام است',!!window.__dh.state.cal&&!window.__dh.state.cal.done);
+  E.step(10);
+  ok('و خودکار کامل می‌شود',window.__dh.state.cal.done&&window.__dh.state.cal.q!=='ضعیف');
   ok('بدون هسته‌ی قطب‌نما، ناحیه‌ی زرد مثل قبل رو به بالا',Math.abs(deg(sector(E.arcs))-0)<3||Math.abs(deg(sector(E.arcs))-360)<3);
   ok('بدون هسته‌ی قطب‌نما خطایی نیست و رادار می‌کشد',E.arcs.length>0&&window.__dh.state.run);
   E.els['#go'].onclick();
   /* ===== قطب‌نمای بی‌پاسخ (سنسور نداریم) ===== */
   E=makeEnv(true);await E.els['#go'].onclick();E.step(4); // بدون هیچ رویداد جهت
   await new Promise(r=>setTimeout(r,3100));E.step(.25);
-  ok('بدون رویداد جهت: پیام «قطب‌نما در دسترس نیست» و رادار قدیمی',/در دسترس نیست/.test(E.els['#hdg']._t)&&Math.abs(deg(sector(E.arcs))%360)<3||Math.abs(deg(sector(E.arcs))-360)<3,E.els['#hdg']._t);
+  const dd=deg(sector(E.arcs));
+  ok('قطب‌نما در دسترس نیست: بدون هیچ پیامی و ناحیه‌ی زرد مثل قبل رو به بالا',!/قطب‌نما/.test(E.els['#hdg']._t)&&(dd<3||dd>357)&&E.els['.fwd'].hidden===false,E.els['#hdg']._t+' | '+dd.toFixed(1));
+  E.step(10);
+  ok('و کالیبراسیون خودکار همچنان کامل تمام می‌شود',window.__dh.state.cal.done);
   E.els['#go'].onclick();
   console.log(bad?'\nشکست: '+bad:'\nهمه‌ی آزمون‌های رادار گذشتند (DOM و سنسور ساختگی)');process.exit(bad?1:0);
 })().catch(e=>{console.error(e);process.exit(1)});

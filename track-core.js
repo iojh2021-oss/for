@@ -73,7 +73,7 @@ class Learner{
 /* ---------- ردیاب چندهدفه ---------- */
 class Tracker{
   constructor(o,learner){
-    this.o=Object.assign({gate:16,maxMiss:2.5,minHits:6,minDur:1.2,win:3.5,lamMin:.10,tMin:2,maxTracks:8},o||{});
+    this.o=Object.assign({gate:16,maxMiss:2.5,minHits:6,minDur:1.2,win:3.5,lamMin:.10,tMin:2,maxTracks:8,hold:2},o||{});
     this.L=learner||null;this.tr=[];this.nid=1;this.t=0;this.ft=[];
   }
   reset(){this.tr=[];this.nid=1}
@@ -119,7 +119,9 @@ class Tracker{
     res.cx=median(w.map(x=>x.cx));
     // پایداری: رد‌پای واقعی تقریباً در هر فریم دیده می‌شود؛ جرقه‌ی تصادفی نه
     const frames=this.ft.filter(x=>x>=w[0].t&&x<=w[w.length-1].t).length;res.hitRate=w.length/Math.max(1,frames);
-    const ts=w.map(x=>x.t),ln=med3(w.map(x=>Math.log(Math.max(1,x.n)))),bs=med3(w.map(x=>x.b));
+    // اندازه با پوش بالایی ۰٫۸ ثانیه‌ای: افت‌های لحظه‌ای تعداد سلول (نور، مدل پس‌زمینه) اندازه‌ی واقعی را کم نشان ندهند
+    const env=w.map((x,i)=>{let m=x.n;for(let j=i;j>=0&&x.t-w[j].t<=.8;j--)if(w[j].n>m)m=w[j].n;return m});
+    const ts=w.map(x=>x.t),ln=med3(env.map(n=>Math.log(Math.max(1,n)))),bs=med3(w.map(x=>x.b));
     const la=ols(ts,ln),bd=ols(ts,bs),ts2=theilSen(ts,ln);
     const lam=ts2?ts2.slope/2:0,tt=la?la.t:0;
     res.cons=ts2?Math.max(ts2.pos,ts2.neg):0;res.bRange=Math.max(...bs)-Math.min(...bs);
@@ -130,12 +132,15 @@ class Tracker{
     // فاصله از عرض زاویه‌ای با فرض بدن ۰٫۵ متر؛ زیر ۱ سلول (≈۴٫۴ متر) تفکیک‌پذیر نیست
     const th=bw*CELL*Math.PI/180;res.dist=clamp(BODY_W/th,.5,12);res.distFar=bw<=1;
     const solid=res.hitRate>=.7&&nn>=3,lateral=Math.abs(res.bdot)>5||res.bRange>14;
-    const appr=solid&&!lateral&&res.cons>=.72&&lam>=o.lamMin&&tt>=o.tMin,rec=solid&&!lateral&&res.cons>=.72&&lam<=-o.lamMin&&tt<=-o.tMin;
+    const appr=solid&&!lateral&&res.cons>=.6&&lam>=o.lamMin&&tt>=o.tMin,rec=solid&&!lateral&&res.cons>=.6&&lam<=-o.lamMin&&tt<=-o.tMin;
     if(appr&&lam>tr.max.lam)tr.max.lam=lam;
     res.tau=appr?clamp(1/lam,.3,30):null;
     res.speed=appr?clamp(res.dist*lam,0,8):null;
     const cross=Math.abs(res.bdot)>6,stat=Math.abs(res.bdot)<2&&Math.abs(lam)<.04&&dur>4;
     res.state=appr?'approaching':rec?'receding':(solid&&cross)?'crossing':stat?'static':'new';
+    // پسماند: نزدیک‌شونده‌ی تأییدشده با یک فریم نامطمئن فوراً از شمارش نمی‌افتد (جلوگیری از چشمک‌زدن عدد)
+    if(appr){tr.hold=t+o.hold;tr.lastAppr={tau:res.tau,speed:res.speed}}
+    else if(res.state==='new'&&tr.hold&&t<tr.hold&&lam>0&&!lateral&&tr.lastAppr){res.state='approaching';res.tau=tr.lastAppr.tau;res.speed=tr.lastAppr.speed;res.held=true}
     // ارتفاع: زاویه‌ی شیب دوربین پشت (beta−90) + انحراف عمودی در تصویر
     if(ctx.pitch!=null&&isFinite(ctx.pitch)){
       const pitch=ctx.pitch;res.pitch=pitch;

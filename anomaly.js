@@ -115,6 +115,7 @@ function emit(ev){
   if(ev.kind==='sound'){
     const last=ST.lastSound[ev.cls]||0;if(ts-last<1500)return;ST.lastSound[ev.cls]=ts;
   }
+  try{window.__anomalyHook&&window.__anomalyHook(ev)}catch{}
   const rec={kind:ev.kind,...stamp(ts),data:ev};
   DB.add(rec).then(id=>{rec.id=id;ST.events.unshift(rec);render();DB.trim(1000)}).catch(()=>{});
   if(navigator.vibrate)navigator.vibrate(ev.kind==='sound'?[60]:[40,40,40]);
@@ -390,4 +391,6 @@ for(const[id,f]of[['tAll','all'],['tMag','mag'],['tSnd','snd']])$('#'+id).onclic
 openBtn.onclick=()=>{app.classList.add('on');load();setSens()};
 $('#aClose').onclick=()=>{ancStop(true);app.classList.remove('on')};
 requestAnimationFrame(live);syncBtns();
+  // رابط بیرونی: رادار می‌تواند هم‌زمان ثبت را شروع/متوقف کند و وضعیت زنده را بخواند
+  window.__anomaly={start,stop,running:()=>ST.running,live:()=>ST.live,rawOk:()=>ST.rawOk,events:()=>ST.events};
 })();

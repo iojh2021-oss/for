@@ -46,6 +46,13 @@ button{font:inherit;color:inherit}
 .aprHd span{font-size:15px}
 .apr ul{list-style:none;margin:6px 0 0;padding:0;font-size:14px}.apr li{padding:3px 0;border-top:1px solid var(--rust)}
 .apr p{margin:6px 0 0;font-size:13px;color:var(--dim)}
+.apr .fb{display:flex;gap:8px;margin-top:8px}.apr .fb button{flex:1;min-height:44px;font:inherit;color:inherit;background:var(--ink);border:1px solid var(--rust);border-radius:10px}
+.opts{margin:8px 0;padding:10px 12px;background:var(--panel);border-radius:10px}
+.opts label{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;line-height:1.7;cursor:pointer}.opts input{width:22px;height:22px;margin-top:3px;accent-color:var(--signal);flex:none}
+.opts small{display:block;color:var(--dim);font-size:12.5px;margin-top:2px}
+#diagDlg ul{list-style:none;margin:8px 0;padding:0}#diagDlg li{padding:8px 4px;border-bottom:1px solid var(--rust);font-size:14px;line-height:1.7}
+#diagDlg li b{display:inline-block;min-width:4.2em}#diagDlg .fail b{color:var(--signal)}#diagDlg .warn b{color:var(--amber)}#diagDlg .ok b{color:#7fbf8f}#diagDlg .adv{display:block;color:var(--amber);font-size:13px}
+#diagSum{font-weight:800;margin:6px 0}
 
 .view{position:relative;border:1px solid var(--rust);border-radius:10px;overflow:hidden}
 .view canvas{width:100%;display:block;image-rendering:pixelated;aspect-ratio:80/64;background:#000}
@@ -108,6 +115,12 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <ul id="aprL"></ul>
     <p id="aprV"></p>
     <p id="aprM"></p>
+    <p id="aprB"></p>
+    <div class="fb" id="aprFb" hidden><button id="fbOk">هشدار درست بود</button><button id="fbBad">هشدار کاذب بود</button></div>
+  </section>
+
+  <section class="opts" id="opts">
+    <label><input type="checkbox" id="optFull"><span>حالت کامل: با «شروع پایش»، ثبت ناهنجاری مغناطیسی و صدا هم‌زمان با رادار کار کند و مغز یادگیرنده، رفتار و لرزش قدم‌ها را رصد کند و بهتر شود.<small>مغز تا وقتی قابل‌اتکا نشده هیچ اثری روی هشدار ندارد و بعد از آن فقط می‌تواند حساسیت را کمی بالا ببرد، هرگز کم نمی‌کند.</small></span></label>
   </section>
 
   <section id="viewWrap" class="view" hidden>
@@ -132,6 +145,8 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <button id="bHap" aria-pressed="true">لرزش راهنما</button>
     <button id="bCal">کالیبراسیون دوباره</button>
     <button id="bLearn">پاک‌کردن یادگیری</button>
+    <button id="bReport">گزارش کامل (فایل)</button>
+    <button id="bDiag">عیب‌یابی</button>
     <button id="bLog">گزارش</button>
   </nav>
 
@@ -154,6 +169,13 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
   <div class="row"><button id="lClear">پاک کردن</button><button id="lClose">بستن</button></div>
 </dialog>
 
+<dialog id="diagDlg">
+  <h2>عیب‌یابی برنامه</h2>
+  <p id="diagSum"></p>
+  <ul id="diagList"></ul>
+  <div class="row"><button id="dRun">اجرای دوباره</button><button id="dClose">بستن</button></div>
+</dialog>
+
 <div id="toast" role="status"></div>
 <video id="vid" playsinline muted></video>
 
@@ -172,8 +194,13 @@ const S={run:false,silent:false,eco:false,sens:1,mode:'watch',calibUntil:0,
   c:{on:false,score:0,bg:null,noise:null,nn:0,px:null,py:null,pt:0,persist:0,bear:0,size:0,speed:0,shake:false,note:'خاموش'},
   v:{on:false,score:0,buf:[],g0:9.8,rms:0,freq:0,mute:0,note:'خاموش',last:0},
   threat:0,level:0,lastAlert:0,blips:[],torch:false,showView:false,
-  hap:true,lastPoint:0,pitch:null,pitchT:0,ap:{tk:null,L:null,vf:null,vb:null,sum:null,vsum:null,fz:null,lastUi:0,lastSave:0,lastCount:0,lastJump:0},cal:null,hd:{on:false,ok:false,h:0,t:0,jit:null,note:''}};
-try{if(localStorage.getItem('didehban-hap')==='0')S.hap=false}catch{}
+  hap:true,lastPoint:0,pitch:null,pitchT:0,ap:{tk:null,L:null,vf:null,vb:null,sum:null,vsum:null,fz:null,lastUi:0,lastSave:0,lastCount:0,lastJump:0},cal:null,hd:{on:false,ok:false,h:0,t:0,jit:null,note:''},
+  full:false,anTogether:false,rec:null,dg:{t0:-1,cam:{n:0,ms:0,shake:0,mean:0},aud:0,mot:0,ori:0,oriAbs:false},an:{events:[],lastMag:0,B:null,base:null,warm:0},
+  br:{b:null,last:null,x:null,ev:null,explain:[],quiet:0,lastSave:0,lastT:0,lastAlertT:0,prevH:null,prevHt:0,rot:0,diag:null}};
+try{if(localStorage.getItem('didehban-hap')==='0')S.hap=false;if(localStorage.getItem('didehban-full')==='1')S.full=true}catch{}
+/* هر لرزاندن گوشی (از هر ماژول) برای حسگرهای خودمان «خودلرزش» است: چند ثانیه نادیده گرفته می‌شود */
+(()=>{const o=navigator.vibrate&&navigator.vibrate.bind(navigator);if(!o)return;
+  navigator.vibrate=p=>{const d=Array.isArray(p)?p.reduce((a,b)=>a+b,0):(+p||0);S.v.mute=Math.max(S.v.mute||0,now()+d/1000+1.5);return o(p)}})();
 const LV=[
   {w:'امن',adv:'نشانه‌ای دیده نشد. ساکت بمان؛ پایش ادامه دارد.',c:'--bone',vib:null},
   {w:'مشکوک',adv:'ناهنجاری ضعیف. صدا و نور تولید نکن و منبع را زیر نظر بگیر.',c:'--amber',vib:[80]},
@@ -190,6 +217,7 @@ function log(text){
   const t=new Date();const hh=t.toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   LOG.unshift({t:hh,x:text});LOG=LOG.slice(0,100);
   try{localStorage.setItem(LOGKEY,JSON.stringify(LOG))}catch{}
+  if(S.rec)recEvent(/^نزدیک‌شونده/.test(text)?'approach':'info',text);
 }
 let AC=null;
 function ac(){if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();return AC}
@@ -227,6 +255,7 @@ function band(lo,hi){
 }
 function audioTick(){
   const A=S.a;if(!A.on)return;
+  S.dg.aud++;
   an.getFloatFrequencyData(fbuf);
   const low=band(70,350),mid=band(500,4000);
   if(now()<A.mute){return}
@@ -235,7 +264,8 @@ function audioTick(){
   const exL=low-A.base,exM=mid-A.mbase;
   const rate=calib?.15:(exL<5?.01:.0008);
   A.base+=(low-A.base)*rate;A.mbase+=(mid-A.mbase)*(calib?.15:(exM<8?.01:.0008));
-  A.ex=exL;
+  A.ex=exL;A.exM=exM;
+  if(S.br.ah){const tt=now();S.br.ah.push([tt,Math.max(0,exL)]);while(S.br.ah.length&&tt-S.br.ah[0][0]>8)S.br.ah.shift()}
   let sc=0;
   if(!calib){
     const dom=clamp((low-mid+15)/30);
@@ -278,6 +308,7 @@ function stopCam(){
 }
 function frame(){
   if(!S.c.on||vid.readyState<2)return;
+  const _t0=performance.now();
   octx.drawImage(vid,0,0,W,H);
   const d=octx.getImageData(0,0,W,H).data;
   if(S.mode==='pulse'){pulseSample(d);return}
@@ -300,6 +331,7 @@ function frame(){
   for(let i=0;i<cell.length;i++)if(cell[i]>thr){n++;const w=cell[i]-thr;sx+=((i%GX)+.5)/GX*w;sy+=(((i/GX)|0)+.5)/GY*w;sw+=w}
   const frac=n/cell.length;
   C.shake=frac>.6;C.size=frac;
+  { const g=S.dg.cam;g.n++;g.ms+=performance.now()-_t0;if(C.shake)g.shake++;g.mean=sum/(W*H) }
   if(S.ap.tk&&!calib&&!C.shake&&window.TrackCore)S.ap.sum=S.ap.tk.update(t,window.TrackCore.components(cell,GX,GY,thr),{pitch:pitchNow()});
   let active=!calib&&n>=2&&!C.shake;
   if(active){
@@ -342,6 +374,7 @@ function onMotion(e){
   const V=S.v,m=Math.hypot(a.x,a.y,a.z),t=now();
   V.g0+=(m-V.g0)*.02;V.buf.push([t,m-V.g0]);V.last=t;
   while(V.buf.length&&t-V.buf[0][0]>4)V.buf.shift();
+  S.dg.mot++;
   V.raw.push([t,t<V.mute?0:m-V.g0]);
   while(V.raw.length&&t-V.raw[0][0]>8)V.raw.shift();
 }
@@ -372,12 +405,158 @@ function vibTick(){
   // تحلیل ارتقایافته: قدم‌ها، پرش/ضربه، روند نزدیک‌شدن. فقط می‌تواند امتیاز را بالا ببرد، نه پایین
   const an=vibAnalyze();
   if(an){
-    V.an=an;if(an.score>V.score)V.score=Math.max(V.score,an.score);
+    V.an=an;V.anT=now();if(an.score>V.score)V.score=Math.max(V.score,an.score);
     const vs=S.ap.vsum;
     if(an.cls==='machine')V.note='لرزش ثابت و ماشینی (آدم نیست؛ دستگاه یا موتور)';
-    else if(an.cls==='impact'||an.cls==='jump'){V.note=(an.cls==='jump'?'پرش/ضربه‌ی پیاپی':'ضربه‌ی منفرد')+' روی زمین';S.ap.lastJump=now()}
+    else if(an.cls==='impact'||an.cls==='jump'){V.note=(an.cls==='jump'?'پرش/ضربه‌ی پیاپی':'ضربه‌ی منفرد')+' روی زمین';if(now()-S.ap.lastJump>6)recEvent('jump',V.note+' (دامنه ≈ '+fd(an.top,2)+' m/s²)');S.ap.lastJump=now()}
     else if(vs&&vs.active)V.note=(vs.cls==='run'?'دویدن':'راه‌رفتن')+' نزدیک به '+fd(vs.f*60,0)+' قدم در دقیقه، سرعت حدود '+fd(vs.speed,1)+' متر بر ثانیه'+(vs.approach==='closer'?' — نزدیک می‌شود':vs.approach==='away'?' — دور می‌شود':'');
   }
+}
+
+/* ---------- ضبط نشست (برای گزارش کامل) ---------- */
+function recStart(){S.rec={t0:now(),wall:Date.now(),samples:[],events:[],last:0,lastLv:0,snap:null}}
+function recEvent(type,text){const R=S.rec;if(!R)return;R.events.push({t:Math.round(now()-R.t0),type,text});if(R.events.length>600)R.events.shift()}
+function recTick(){
+  const R=S.rec;if(!R||!S.run)return;const t=now();if(t-R.last<1)return;R.last=t;
+  const fz=S.ap.fz||{},b=S.br.last||{};
+  R.samples.push({t:Math.round(t-R.t0),thr:+S.threat.toFixed(3),lv:S.level,a:+S.a.score.toFixed(2),c:+S.c.score.toFixed(2),v:+S.v.score.toFixed(2),
+    n:fz.count||0,tau:fz.tau!=null?+fz.tau.toFixed(1):null,hd:S.hd.ok?Math.round(S.hd.h):null,bp:b.p!=null?+b.p.toFixed(2):null,bb:b.boost!=null?+b.boost.toFixed(2):null});
+  if(R.samples.length>7200)R.samples=R.samples.filter((_,i)=>i%2===0);
+  if(S.level!==R.lastLv){if(S.level>R.lastLv)recEvent('alert','سطح «'+LV[S.level].w+'» (امتیاز '+fa(S.threat*100)+'٪)');R.lastLv=S.level}
+}
+function reportSnap(){
+  const A=S.ap,an=window.__anomaly,vs=A.vsum,v=S.v.an;
+  const names={approaching:'نزدیک می‌شود',receding:'دور می‌شود',crossing:'عبوری',static:'ایستا',new:'جدید'};
+  return{tracks:(A.sum?A.sum.tracks:[]).filter(x=>x.state!=='new').map(x=>({state:names[x.state]||x.state,dist:x.dist,distFar:x.distFar,speed:x.speed,tau:x.tau,posture:x.posture,elev:x.elev})),
+    vib:{cls:vs&&vs.active?vs.cls:(v?v.cls:null),f:vs?vs.f:0,speed:vs?vs.speed:0,approach:vs?vs.approach:null,jump:now()-A.lastJump<30,sigma:A.vb?A.vb.sigma:null},
+    brain:S.br.b?{summary:S.br.b.summary(),last:S.br.last,explain:S.br.explain}:null,
+    learner:A.L?{count:A.L.count(),machines:A.L.machines(),sessions:A.L.d.sess}:null,
+    anomaly:{together:S.anTogether,running:!!(an&&an.running()),events:S.an.events.slice(-30).reverse()}};
+}
+function buildReportData(){
+  const R=S.rec,snap=S.run?reportSnap():((R&&R.snap)||reportSnap());
+  return{meta:{generated:new Date().toISOString(),version:'v14',durationSec:R?Math.round((S.run?now():(R.endT||now()))-R.t0):0},
+    config:{full:S.full,sens:S.sens,eco:S.eco,silent:S.silent,hap:S.hap},
+    samples:R?R.samples:[],events:R?R.events:[],tracks:snap.tracks,vib:snap.vib,anomaly:snap.anomaly,brain:snap.brain,learner:snap.learner,diag:S.br.diag,
+    device:{ua:navigator.userAgent||'',screen:(window.screen?screen.width+'×'+screen.height:''),tz:(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch{return ''}})()}};
+}
+async function deliverFile(name,text,type){
+  const C=window.Capacitor;
+  if(C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.Filesystem&&C.Plugins.Share){
+    try{const r=await C.Plugins.Filesystem.writeFile({path:name,data:text,directory:'CACHE',encoding:'utf8'});await C.Plugins.Share.share({title:name,files:[r.uri]});return'share'}catch{}
+  }
+  try{const f=new File([text],name,{type});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return'share'}}catch{}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(()=>{try{URL.revokeObjectURL(a.href);a.remove()}catch{}},800);return'download';
+}
+
+/* ---------- عیب‌یابی ---------- */
+async function collectDiag(){
+  const dg=S.dg,tt=Math.max(1,now()-dg.t0),dyn=S.run&&dg.t0>=0&&tt>=6;
+  let storage={ok:false};
+  try{localStorage.setItem('didehban-t','1');localStorage.removeItem('didehban-t');let n=0;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);n+=(k.length+(localStorage.getItem(k)||'').length)*2}storage={ok:true,usedKB:n/1024}}catch{}
+  let battery=null;try{if(navigator.getBattery){const b=await navigator.getBattery();battery={level:b.level,charging:b.charging}}}catch{}
+  const an=window.__anomaly,C=window.Capacitor,B=S.br,sm=B.b?B.b.summary():null;
+  return{running:dyn,
+    env:{storage,sw:!!(navigator.serviceWorker&&navigator.serviceWorker.controller),secure:window.isSecureContext!==false,native:!!(C&&C.isNativePlatform&&C.isNativePlatform()),vibrate:typeof navigator.vibrate==='function',wake:'wakeLock' in navigator,battery},
+    mic:{on:S.a.on,tps:S.a.on?dg.aud/tt:null,sampleRate:AC?AC.sampleRate:null},
+    cam:{on:S.c.on,fps:S.c.on?dg.cam.n/tt:null,mean:dg.cam.n?dg.cam.mean:null,shake:dg.cam.n?dg.cam.shake/dg.cam.n:null,procMs:dg.cam.n?dg.cam.ms/dg.cam.n:null},
+    motion:{on:S.v.on,hz:S.v.on?dg.mot/tt:0,sigma:S.ap.vb?S.ap.vb.sigma:null},
+    ori:{hz:dg.ori/tt,abs:dg.oriAbs,jit:S.hd.jit},
+    mag:{running:!!(an&&an.running()),raw:!!(an&&an.rawOk()),B:an?an.live().B:null},
+    ap:{trackerOn:!!S.ap.tk,learnerCount:S.ap.L?S.ap.L.count():0},
+    brain:S.full?(sm?{loaded:true,ready:sm.ready,balAcc:sm.balAcc,labeled:sm.labeled,drift:sm.drift}:{loaded:true,ready:false,labeled:0}):{loaded:false},
+    cal:{q:S.cal&&S.cal.done?S.cal.q:null}};
+}
+async function runDiag(){
+  const D=window.DiagCore;if(!D){toast('ماژول عیب‌یابی بارگذاری نشده');return null}
+  const r=D.evaluate(await collectDiag());S.br.diag=r;
+  const ul=$('#diagList');if(ul){ul.textContent='';
+    for(const c of r.checks){const li=document.createElement('li');li.className=c.status;
+      const b=document.createElement('b');b.textContent={fail:'مشکل',warn:'هشدار',ok:'سالم',info:'اطلاع',na:'—'}[c.status];li.appendChild(b);
+      li.appendChild(document.createTextNode(' '+c.name+(c.detail?' — '+c.detail:'')));
+      if(c.advice){const a=document.createElement('span');a.className='adv';a.textContent=c.advice;li.appendChild(a)}
+      ul.appendChild(li)}}
+  const sm=$('#diagSum');if(sm)sm.textContent='وضعیت کلی: '+r.text+' · امتیاز '+fa(r.score)+(S.run?'':' (حسگرها فقط وقتی پایش روشن است سنجیده می‌شوند)');
+  return r;
+}
+
+/* ---------- مغز یادگیرنده ---------- */
+const NFB=20;
+function initFull(){
+  const B=S.br;B.b=null;S.an.events=[];S.an.lastMag=0;S.an.base=null;
+  if(!S.full||!window.BrainCore)return;
+  let j=null;try{j=JSON.parse(localStorage.getItem('didehban-brain')||'null')}catch{}
+  B.b=new window.BrainCore.Brain(j,1337);B.b.startSession();
+  Object.assign(B,{last:null,x:null,ev:null,explain:[],quiet:0,lastSave:now(),lastT:0,prevH:null,ah:[]});
+}
+function saveBrain(){try{if(S.br.b)localStorage.setItem('didehban-brain',JSON.stringify(S.br.b.toJSON()))}catch{}}
+function endFull(){saveBrain();S.br.b=null}
+function anText(ev){
+  if(ev.kind==='mag')return 'ناهنجاری مغناطیسی ≈ '+(ev.peak!=null?ev.peak.toFixed(1):'؟')+' µT';
+  if(ev.kind==='heading')return 'انحراف قطب‌نما ≈ '+(ev.delta!=null?Math.round(ev.delta):'؟')+'°';
+  if(ev.kind==='silence')return 'سکوت غیرعادی ('+(ev.dropDb!=null?ev.dropDb:'؟')+' dB افت)';
+  return 'ناهنجاری صوتی'+(ev.peakEx!=null?' ≈ '+ev.peakEx+' dB':'');
+}
+window.__anomalyHook=ev=>{
+  S.an.events.push({kind:ev.kind,time:new Date().toLocaleTimeString('fa-IR'),text:anText(ev)});if(S.an.events.length>100)S.an.events.shift();
+  if(ev.kind==='mag'||ev.kind==='heading')S.an.lastMag=now();
+  recEvent(ev.kind==='mag'||ev.kind==='heading'?'mag':'sound',anText(ev));
+};
+function coupling(){ // هم‌بستگی پوش صدای کم‌بسامد با پوش لرزش در ۶ ثانیه‌ی اخیر (قدم‌ها هم لرزش می‌دهند و هم «تاپ» صدا)
+  const B=S.br,t=now(),N=60,a=new Float64Array(N),v=new Float64Array(N);
+  for(const[ts,x]of(B.ah||[])){const i=Math.floor((ts-(t-6))/.1);if(i>=0&&i<N)a[i]=Math.max(a[i],x)}
+  for(const[ts,x]of S.v.raw){const i=Math.floor((ts-(t-6))/.1);if(i>=0&&i<N)v[i]=Math.max(v[i],Math.abs(x))}
+  const m=z=>z.reduce((p,q)=>p+q,0)/N,ma=m(a),mv=m(v);let sa=0,sv=0,sc=0;
+  for(let i=0;i<N;i++){sa+=(a[i]-ma)**2;sv+=(v[i]-mv)**2;sc+=(a[i]-ma)*(v[i]-mv)}
+  if(sa<1e-6||sv<1e-8)return 0;return clamp(sc/Math.sqrt(sa*sv));
+}
+function brainX(){
+  const A=S.ap,fz=A.fz||{cam:0,tau:null},sum=A.sum,vs=A.vsum,t=now(),B=S.br,C=window.CompassCore;
+  const an=S.v.an&&t-(S.v.anT||0)<4?S.v.an:null,ap=(sum?sum.tracks:[]).filter(x=>x.state==='approaching'),lam=ap.length?Math.max(...ap.map(x=>x.lam||0)):0;
+  const x=new Array(NFB).fill(0);
+  x[0]=clamp((fz.cam||0)/3);x[1]=clamp(lam/.6);x[2]=fz.tau!=null?clamp(3/fz.tau):0;x[3]=clamp((sum?sum.total:0)/4);x[4]=clamp(S.c.size*2);x[5]=S.c.shake?1:0;
+  if(an){x[6]=clamp(Math.log10(1+(an.z||0))/2);x[7]=an.reg||0;x[8]=clamp((an.f||0)/4);x[9]=clamp((an.steps||0)/10);
+    x[11]=(an.cls==='impact'||an.cls==='jump')?1:0;x[12]=an.cls==='machine'?1:0}
+  x[10]=vs&&vs.active?(vs.approach==='closer'?1:vs.approach==='away'?.1:.35):0;
+  x[13]=clamp((S.a.ex||0)/20);x[14]=clamp((S.a.exM||0)/30);x[15]=clamp(S.a.score||0);
+  const am=window.__anomaly,Bm=am&&am.running()?am.live().B:null;
+  if(Bm!=null){const q=S.an;if(q.base==null)q.base=Bm;const dev=Math.abs(Bm-q.base);q.base+=(Bm-q.base)*(dev<5?.02:.002);x[16]=clamp(dev/20)}
+  x[17]=t-S.an.lastMag<20?1:0;
+  if(S.hd.ok&&C&&B.prevH!=null&&t>B.prevHt){x[18]=clamp(Math.abs(C.diff(S.hd.h,B.prevH))/(t-B.prevHt)/60)}
+  if(S.hd.ok){B.prevH=S.hd.h;B.prevHt=t}
+  x[19]=coupling();
+  return x;
+}
+function brainEv(){
+  const A=S.ap,fz=A.fz||{cam:0},sum=A.sum,vs=A.vsum,B=S.br,t=now();
+  const quietNow=S.threat<.05&&!(sum&&sum.tracks.length)&&!(vs&&vs.active)&&S.a.score<.1&&t-A.lastJump>6&&!(vs&&vs.machine);
+  B.quiet=quietNow?B.quiet+1:0;
+  return{camAppr:(fz.cam||0)>0,vibClose:!!(vs&&vs.active&&vs.approach==='closer'),vibActive:!!(vs&&vs.active),audio:S.a.score>.4,mag:t-S.an.lastMag<20,
+    jump:t-A.lastJump<5,machine:!!(vs&&vs.machine),recurrent:!!(sum&&sum.tracks.some(x=>x.recurrent)),quiet:B.quiet>=5};
+}
+function brainTick(p,k){
+  const B=S.br;if(!B.b||!S.run)return p;
+  const t=now();
+  if(t-B.lastT>=1&&t>=S.calibUntil){
+    B.lastT=t;const x=brainX(),ev=brainEv();B.x=x;B.ev=ev;
+    const o=B.b.step(x,ev,{hour:new Date().getHours()});B.last=o;
+    if(o.p>.5||S.level>=1)B.explain=B.b.explain(x,3);
+    if(t-B.lastSave>60){B.lastSave=t;saveBrain()}
+  }
+  const o=B.last;
+  if(o&&o.ready&&o.boost>0)p=1-(1-p)*(1-o.boost*.5);                       // فقط بالا می‌برد
+  if(S.full&&now()-S.an.lastMag<20&&((S.ap.fz&&S.ap.fz.count>0)||(S.ap.vsum&&S.ap.vsum.active)))p=1-(1-p)*(1-.08); // مغناطیس + دوربین/لرزش
+  return p;
+}
+function brainFeedback(y){
+  const B=S.br;if(!B.b||!B.x){toast('مغز فعال نیست؛ «حالت کامل» را روشن کن');return}
+  B.b.feedback(B.x,y);recEvent('feedback',y?'تأیید: هشدار درست بود':'هشدار کاذب گزارش شد');saveBrain();B.lastAlertT=0;
+  toast(y?'ثبت شد؛ مغز از این الگو یاد می‌گیرد':'ثبت شد؛ مغز این الگو را کم‌اهمیت‌تر می‌کند');
+}
+async function applyFull(){ // روشن/خاموش‌کردن حالت کامل وسط پایش
+  if(S.full){initFull();if(window.__anomaly&&!window.__anomaly.running()){try{await window.__anomaly.start();S.anTogether=true;recEvent('option','ثبت ناهنجاری هم‌زمان شروع شد')}catch{}}}
+  else{if(S.anTogether&&window.__anomaly){try{window.__anomaly.stop()}catch{}S.anTogether=false}endFull()}
 }
 
 /* ---------- ردیاب نزدیک‌شونده‌ها و یادگیری ---------- */
@@ -410,6 +589,7 @@ const CC=()=>window.CompassCore;
 let hf=null,oriAbs=false,oriT=null;
 const compassOk=()=>S.hd.on&&S.hd.ok&&now()-S.hd.t<1.5;
 function onOri(e,abs){
+  S.dg.ori++;if(abs)S.dg.oriAbs=true;
   if(e.beta!=null&&isFinite(e.beta)){S.pitch=e.beta;S.pitchT=now()}
   const C=CC();if(!C||!hf)return;
   let al=e.alpha;
@@ -471,7 +651,7 @@ function calDone(c){
 const meter=$('#meterFill');
 function fuse(){
   if(!S.run)return;
-  calTick(now());
+  calTick(now());recTick();
   if(S.hap&&compassOk()&&now()>=S.calibUntil&&now()-S.lastPoint>2.5){
     const C=CC();
     for(const b of S.blips){if(b.w!=null&&b.l>.5&&Math.abs(C.diff(S.hd.h,b.w*180/Math.PI))<8){S.lastPoint=now();hap([18],.4);break}}
@@ -493,6 +673,7 @@ function fuse(){
     }
     if(now()-A.lastSave>30){A.lastSave=now();saveLearn()}
   }
+  p=brainTick(p,k);
   if(now()<S.calibUntil)p=0;
   S.threat+=(p-S.threat)*(p>S.threat?.5:.06);
   const T=S.threat,L=S.level;
@@ -565,6 +746,18 @@ function updApr(){
   else if(vs&&vs.machine)vt='لرزش ماشینی و ثابت دیده شد؛ آدم حساب نمی‌شود.';
   if(now()-A.lastJump<10)vt+=(vt?' | ':'')+'پرش یا ضربه‌ی اخیر روی زمین';
   $('#aprV').textContent=vt;
+  { const B=S.br,bl=$('#aprB');
+    if(bl){let tx='';
+      if(S.full){
+        if(B.b){const sm=B.b.summary(),l=B.last||{};
+          tx=sm.drift?'مغز: رانش دیده شد؛ تقویت موقتاً خاموش':sm.ready?'مغز: قابل‌اتکا · دقت '+fa(sm.balAcc*100)+'٪ · تقویت فعلی '+fa((l.boost||0)*100)+'٪':'مغز: در حال یادگیری ('+fa(Math.min(sm.labeled,200))+' از ۲۰۰ نمونه) · هنوز روی هشدار اثر ندارد';
+          if(l.routine>.6)tx+=' | غیرعادی برای این ساعت';if(l.novelty>.6)tx+=' | الگوی ناشناخته';
+          if(fz.count&&B.explain&&B.explain.length)tx+=' | دلیل: '+B.explain.map(e=>e.name).join('، ');
+        }else tx='مغز: ماژول بارگذاری نشده';
+      }
+      bl.textContent=tx}
+    const fb=$('#aprFb');if(fb){if(fz.count>0||S.level>=1)B.lastAlertT=t;fb.hidden=!(B.b&&(t-B.lastAlertT<90))}
+  }
   $('#aprM').textContent='حافظه: '+fa(A.L.count())+' رد‌پای ثبت‌شده · '+fa(A.L.machines().length)+' منبع ماشینی شناخته‌شده · نشست '+fa(A.L.d.sess)+'. اعداد تخمین‌اند (با فرض عرض بدن ۰٫۵ متر).';
 }
 function syncBtns(){
@@ -730,17 +923,21 @@ function pulseDone(){
 async function start(){
   S.run=true;S.threat=0;S.level=0;S.blips=[];
   beginCal();hap([60],2);initTrack();
+  S.dg={t0:now(),cam:{n:0,ms:0,shake:0,mean:0},aud:0,mot:0,ori:0,oriAbs:false};recStart();initFull();
   Object.assign(S.a,{score:0,note:'…'});Object.assign(S.c,{score:0,note:'…'});Object.assign(S.v,{score:0,note:'…'});
   syncBtns();render();
   $('#state').textContent='کالیبره…';
   lockScreen();
   ac(); // اجازه‌ی صدا با لمس کاربر
   await Promise.all([startAudio(),startCam(),startMotion(),startCompass()]);
+  if(S.full&&window.__anomaly&&!window.__anomaly.running()){try{await window.__anomaly.start();S.anTogether=true;recEvent('option','ثبت ناهنجاری مغناطیسی و صدا هم‌زمان با رادار شروع شد')}catch{}}
   if(!S.a.on&&!S.c.on&&!S.v.on){toast('هیچ سنسوری در دسترس نبود. دسترسی‌ها را بررسی کن.');stop();return}
   log('پایش شروع شد');render();
 }
 function stop(){
-  S.run=false;S.level=0;S.threat=0;S.cal=null;S.calibUntil=0;endTrack();stopCompass();
+  S.run=false;S.level=0;S.threat=0;if(S.rec){S.rec.snap=reportSnap();S.rec.endT=now()}
+  if(S.anTogether&&window.__anomaly){try{window.__anomaly.stop()}catch{}S.anTogether=false}
+  endFull();S.cal=null;S.calibUntil=0;endTrack();stopCompass();
   clearTimeout(aTimer);clearInterval(vTimer);
   if(aStream)aStream.getTracks().forEach(t=>t.stop());
   window.removeEventListener('devicemotion',onMotion);
@@ -761,6 +958,19 @@ $('#bStealth').onclick=()=>{S.silent=!S.silent;syncBtns();toast(S.silent?'بی�
 $('#bEco').onclick=()=>{S.eco=!S.eco;syncBtns();toast(S.eco?'کم‌مصرف: پردازش کندتر، باتری بیشتر':'حالت عادی')};
 $('#bTorch').onclick=()=>setTorch(!S.torch);
 $('#bHap').onclick=()=>{S.hap=!S.hap;try{localStorage.setItem('didehban-hap',S.hap?'1':'0')}catch{}syncBtns();toast(S.hap?'لرزش راهنما روشن شد':'لرزش راهنما خاموش شد (هشدارهای خطر همچنان می‌لرزند)');if(S.hap)hap([30],.6)};
+$('#optFull').checked=S.full;
+$('#optFull').onchange=e=>{S.full=!!e.target.checked;try{localStorage.setItem('didehban-full',S.full?'1':'0')}catch{}
+  toast(S.full?'حالت کامل روشن شد: ثبت ناهنجاری و یادگیری هوشمند با پایش کار می‌کنند':'حالت کامل خاموش شد (حافظه‌ی مغز حفظ می‌شود)');if(S.run)applyFull()};
+$('#fbOk').onclick=()=>brainFeedback(1);$('#fbBad').onclick=()=>brainFeedback(0);
+$('#bReport').onclick=async()=>{
+  if(!window.ReportCore){toast('ماژول گزارش بارگذاری نشده');return}
+  if(!S.rec||!S.rec.samples.length){toast('اول پایش را چند ثانیه اجرا کن');return}
+  await runDiag();
+  const r=window.ReportCore.build(buildReportData());
+  const how=await deliverFile(r.filename,r.html,'text/html');
+  toast(how==='share'?'گزارش آماده شد؛ از منوی اشتراک ذخیره کن':'گزارش ذخیره شد: '+r.filename);
+};
+$('#bDiag').onclick=()=>{try{$('#diagDlg').showModal()}catch{}runDiag()};$('#dRun').onclick=runDiag;$('#dClose').onclick=()=>$('#diagDlg').close();
 $('#bLearn').onclick=()=>{if(S.ap.L){S.ap.L.clear();saveLearn()}else{try{localStorage.removeItem('didehban-learn')}catch{}}toast('حافظه‌ی یادگیری پاک شد')};
 $('#bCal').onclick=()=>{if(!S.run){toast('اول پایش را شروع کن');return}beginCal();S.threat=0;hap([40],2);toast('کالیبراسیون دوباره شروع شد؛ گوشی را ثابت نگه دار')};
 $('#bView').onclick=()=>{S.showView=!S.showView;syncBtns();if(S.showView&&!S.run)toast('اول پایش را شروع کن')};
@@ -780,13 +990,16 @@ $('#lClear').onclick=()=>{LOG=[];try{localStorage.removeItem(LOGKEY)}catch{};$('
 setInterval(fuse,250);
 requestAnimationFrame(radar);
 syncBtns();
-window.__dh={running:()=>S.run,stop,state:S};
+window.__dh={running:()=>S.run,stop,state:S,collectDiag,buildReportData};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 </script>
 <script src="compass-core.js"></script>
 <script src="vib-core.js"></script>
 <script src="track-core.js"></script>
+<script src="brain-core.js"></script>
+<script src="diag-core.js"></script>
+<script src="report-core.js"></script>
 <script src="pupil-core.js"></script>
 <script src="pupil.js"></script>
 <script src="anomaly-core.js"></script>

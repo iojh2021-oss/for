@@ -50,6 +50,7 @@ button{font:inherit;color:inherit}
 .opts{margin:8px 0;padding:10px 12px;background:var(--panel);border-radius:10px}
 .opts label{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;line-height:1.7;cursor:pointer}.opts input{width:22px;height:22px;margin-top:3px;accent-color:var(--signal);flex:none}
 .opts small{display:block;color:var(--dim);font-size:12.5px;margin-top:2px}
+#diagTxt{width:100%;box-sizing:border-box;margin:8px 0;font:12px/1.5 monospace;background:#0006;color:inherit;border:1px solid var(--rust);border-radius:8px;padding:6px}.idBox{margin-top:6px;border-top:1px dashed var(--rust);padding-top:6px}.idBox .fb{flex-wrap:wrap}.memInfo{font-size:12px;opacity:.75;margin:4px 0 0}
 #diagDlg ul{list-style:none;margin:8px 0;padding:0}#diagDlg li{padding:8px 4px;border-bottom:1px solid var(--rust);font-size:14px;line-height:1.7}
 #diagDlg li b{display:inline-block;min-width:4.2em}#diagDlg .fail b{color:var(--signal)}#diagDlg .warn b{color:var(--amber)}#diagDlg .ok b{color:#7fbf8f}#diagDlg .adv{display:block;color:var(--amber);font-size:13px}
 #diagSum{font-weight:800;margin:6px 0}
@@ -116,6 +117,12 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <p id="aprV"></p>
     <p id="aprM"></p>
     <p id="aprB"></p>
+    <div id="aprID" class="idBox" hidden>
+      <p id="aprI"></p>
+      <p id="aprIM"></p>
+      <div class="fb" id="idFb" hidden><span>واقعاً چه بود؟</span>
+        <button data-c="human">انسان</button><button data-c="animal">جانور</button><button data-c="flyer">پرنده/حشره</button><button data-c="machine">وسیله/دستگاه</button><button data-c="inert">سایه/باد/بی‌جان</button><button data-c="unknown">نمی‌دانم</button></div>
+    </div>
     <div class="fb" id="aprFb" hidden><button id="fbOk">هشدار درست بود</button><button id="fbBad">هشدار کاذب بود</button></div>
   </section>
 
@@ -148,7 +155,11 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
     <button id="bReport">گزارش کامل (فایل)</button>
     <button id="bDiag">عیب‌یابی</button>
     <button id="bLog">گزارش</button>
+    <button id="bMemOut">ذخیره‌ی فایل یادگیری</button>
+    <button id="bMemIn">بازیابی یادگیری از فایل</button>
+    <input type="file" id="memFile" accept=".json,application/json" hidden>
   </nav>
+  <p id="memInfo" class="memInfo"></p>
 
   <label class="sens"><span>حساسیت</span><input id="sens" type="range" min="0.5" max="1.6" step="0.1" value="1"></label>
 
@@ -173,7 +184,8 @@ dialog .row .pri{background:var(--signal);color:#190503;border:0}
   <h2>عیب‌یابی برنامه</h2>
   <p id="diagSum"></p>
   <ul id="diagList"></ul>
-  <div class="row"><button id="dRun">اجرای دوباره</button><button id="dClose">بستن</button></div>
+  <textarea id="diagTxt" readonly hidden rows="8" dir="ltr" aria-label="متن گزارش عیب‌یابی"></textarea>
+  <div class="row"><button id="dCopy" class="pri">کپی گزارش کامل</button><button id="dShare">ذخیره یا اشتراک فایل</button><button id="dBatt">اجازه‌ی کار بدون محدودیت باتری</button><button id="dRun">اجرای دوباره</button><button id="dClose">بستن</button></div>
 </dialog>
 
 <div id="toast" role="status"></div>
@@ -187,6 +199,7 @@ const fa=n=>String(Math.round(n)).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
 const clamp=(x,a=0,b=1)=>x<a?a:x>b?b:x;
 const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const now=()=>performance.now()/1000;
+let runGen=0; // هر شروع/توقف پایش یک نسل جدید است؛ کارهای ناتمامِ نسل قبل خودشان را رها می‌کنند
 
 /* ---------- وضعیت ---------- */
 const S={run:false,silent:false,eco:false,sens:1,mode:'watch',calibUntil:0,
@@ -233,19 +246,118 @@ function buzz(p){if(p&&navigator.vibrate){navigator.vibrate(p);S.v.mute=now()+2}
 /* لرزش راهنما (شروع، پایان کالیبراسیون، جهت‌یابی)؛ هشدارهای سطح‌دار همیشه با buzz می‌لرزند */
 function hap(p,mute=.6){if(S.hap&&navigator.vibrate){try{navigator.vibrate(p)}catch{}S.v.mute=Math.max(S.v.mute,now()+mute)}}
 let wake=null;
-async function lockScreen(){try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch{}}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.run)lockScreen()});
+async function lockScreen(){
+  try{if(wake){const o=wake;wake=null;try{await o.release()}catch{}}}catch{}
+  try{if('wakeLock' in navigator){const w=await navigator.wakeLock.request('screen');if(S.run)wake=w;else try{w.release()}catch{}}}catch{}
+}
+
+
+/* ---------- ثبت خطاهای برنامه (برای گزارش عیب‌یابی) ---------- */
+const ERRKEY='didehban-errors';let ERRS=[];try{ERRS=JSON.parse(localStorage.getItem(ERRKEY)||'[]');if(!Array.isArray(ERRS))ERRS=[]}catch{}
+function pushErr(m,src){ERRS.push({t:new Date().toISOString().slice(0,19).replace('T',' '),m:String(m).slice(0,300),s:src?String(src).slice(0,120):''});ERRS=ERRS.slice(-30);try{localStorage.setItem(ERRKEY,JSON.stringify(ERRS))}catch{}}
+try{window.addEventListener('error',e=>pushErr(e&&e.message,e&&e.filename?String(e.filename).split('/').pop()+':'+e.lineno:''));
+  window.addEventListener('unhandledrejection',e=>pushErr('promise: '+(e&&e.reason&&(e.reason.message||e.reason))))}catch{}
+
+/* ---------- حافظه‌ی یکپارچه‌ی یادگیری (همه‌چیز یک‌جا) ---------- */
+const MEMFILE='didehban-memory.json',LEGACYK={brain:'didehban-brain',learn:'didehban-learn',ident:'didehban-ident'};
+let MEM=null,memP=null,memMirrorOk=null,lastMirror=0;
+function capFs(){const C=window.Capacitor;return C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.Filesystem?C.Plugins.Filesystem:null}
+function memInit(){
+  if(memP)return memP;
+  memP=(async()=>{
+    const M=window.MemoryCore;if(!M)return;
+    const fs=capFs();
+    const mirror=fs?{write:t=>fs.writeFile({path:MEMFILE,data:t,directory:'DATA',encoding:'utf8'}),
+      read:async()=>{const r=await fs.readFile({path:MEMFILE,directory:'DATA',encoding:'utf8'});return r&&r.data}}:null;
+    try{MEM=M.create({get:k=>localStorage.getItem(k),set:(k,v)=>localStorage.setItem(k,v),remove:k=>localStorage.removeItem(k)},{mirror})}catch{MEM=null;return}
+    try{if(mirror){const r=await MEM.restoreFromMirror();if(r&&r.ok)toast('یادگیری از نسخه‌ی پشتیبانِ فایلی بازیابی شد')}}catch{}
+    try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch{}
+    memInfoUi();
+  })().catch(()=>{});
+  return memP;
+}
+function memGet(part){
+  if(MEM){try{return MEM.get(part)}catch{return null}}
+  try{return JSON.parse(localStorage.getItem(LEGACYK[part])||'null')}catch{return null}
+}
+function memSet(part,obj){
+  if(MEM){let ok=false;try{ok=MEM.set(part,obj)}catch{}memMirror(false);return ok}
+  try{localStorage.setItem(LEGACYK[part],JSON.stringify(obj));return true}catch{return false}
+}
+function memMirror(force){
+  if(!MEM)return;const t=Date.now();if(!force&&t-lastMirror<60000)return;lastMirror=t;
+  try{MEM.mirrorNow().then(ok=>{memMirrorOk=ok;memInfoUi()}).catch(()=>{memMirrorOk=false})}catch{}
+}
+function memInfoUi(){
+  const e=$('#memInfo');if(!e)return;
+  if(!MEM){e.textContent='';return}
+  try{const i=MEM.info(),n=S.ap.IL?S.ap.IL.d.fb:0;
+    e.textContent='حافظه‌ی یادگیری: یک‌جا ذخیره می‌شود (≈ '+fa(Math.max(1,i.sizeKB))+' کیلوبایت)'+(memMirrorOk?' · نسخه‌ی پشتیبان فایلی دارد':'')+(i.error?' · خطا در ذخیره':'')}catch{}
+}
+function saveAll(){try{saveBrain();saveLearn()}catch{}memMirror(true)}
+
+/* ---------- کار در پس‌زمینه (فقط نسخه‌ی نصب‌شده؛ مرورگر پس‌زمینه را می‌خواباند) ---------- */
+const BG={active:false,err:'',hidden:false,hiddenAt:0,hiddenSec:0,hiddenMot:0,camStale:false,notif:null,battery:null,lastNote:0,camRetry:0,interrupted:false,hooked:false};
+function bgPlug(){const C=window.Capacitor;return C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.NativeBackground||null}
+function onNativeMotion(d){
+  if(!S.run||!BG.hidden||!d||!Array.isArray(d.s))return;   // وقتی صفحه دیده می‌شود، خودِ مرورگر داده می‌دهد
+  const base=now(),nowMs=+d.nowMs;
+  for(const q of d.s){if(!q||q.length<4)continue;onMotion({accelerationIncludingGravity:{x:q[1],y:q[2],z:q[3]}},base-((nowMs-q[0])/1000));BG.hiddenMot++}
+}
+async function bgStart(){
+  const p=bgPlug();if(!p)return;
+  try{
+    if(!BG.hooked){BG.hooked=true;
+      p.addListener('stopRequested',()=>{if(S.run){log('توقف از طریق اعلان');stop()}});
+      p.addListener('motion',onNativeMotion)}
+    const r=await p.start({title:'دیده‌بان در حال پایش',text:'رادار روشن است؛ برای توقف دکمه‌ی توقف را بزن',mic:!!S.a.on,cam:!!S.c.on});
+    BG.active=!!(r&&r.active);BG.notif=r?r.notif:null;BG.battery=r?r.batteryOk:null;BG.err=(r&&r.error)||'';
+    if(BG.active&&BG.battery===false)toast('برای کار مطمئن در پس‌زمینه، برنامه را از بهینه‌سازی باتری مستثنا کن (دکمه‌ی «عیب‌یابی» راهنما می‌دهد)');
+  }catch(e){BG.active=false;BG.err=String(e&&e.message||e)}
+}
+function bgStop(){const p=bgPlug();BG.active=false;BG.hidden=false;if(p){try{p.stop()}catch{}}}
+function bgHidden(h){
+  if(h){if(!BG.hidden){BG.hidden=true;BG.hiddenAt=now()}}
+  else if(BG.hidden){BG.hidden=false;BG.hiddenSec+=now()-BG.hiddenAt}
+  const p=bgPlug();if(p&&BG.active){try{p.setHidden({hidden:h})}catch{}}
+}
+function bgNote(){
+  const p=bgPlug();if(!p||!BG.active||now()-BG.lastNote<15)return;BG.lastNote=now();
+  const A=S.ap,n=A.fz?A.fz.count:0;
+  let tx=LV[S.level].w+(n?' · '+fa(n)+' نزدیک‌شونده':'');
+  if(A.id&&A.id.ok&&A.id.conf!=='low')tx+=' · '+(window.IdentCore?window.IdentCore.summarize(A.id):'');
+  try{p.update({text:tx})}catch{}
+}
+function camRecover(force){
+  if(!S.run||!S.c.on||BG.hidden||camPending)return;
+  const dead=!cTrack||cTrack.readyState==='ended'||cTrack.muted===true||now()-lastFrame>4;
+  if(!dead&&!force)return;
+  if(now()-BG.camRetry<6)return;BG.camRetry=now();
+  stopCam();startCam().then(()=>{if(S.c.on){recEvent('info','دوربین دوباره راه‌اندازی شد');log('دوربین بعد از توقف دوباره راه افتاد')}});
+}
+document.addEventListener('visibilitychange',()=>{
+  const hid=document.visibilityState==='hidden';
+  if(S.run)bgHidden(hid);
+  if(hid){saveAll();return}
+  if(S.run){lockScreen();camRecover(false);
+    if(!bgPlug()&&BG.hiddenAt&&now()-BG.hiddenAt>20&&(S.a.on&&S.dg.aud<1||S.v.on&&now()-S.v.last>10))toast('مرورگر پایش را در پس‌زمینه متوقف کرده بود؛ برای کار بدون وقفه نسخه‌ی نصب‌شده (APK) را استفاده کن');
+  }
+});
+try{window.addEventListener('pagehide',saveAll)}catch{}
 
 /* ---------- صدا ---------- */
 let an=null,fbuf=null,aStream=null,aTimer=null;
 async function startAudio(){
+  const g=runGen;
   try{
-    aStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(g!==runGen){st.getTracks().forEach(t=>t.stop());return}   // توقف در میانه‌ی باز شدن میکروفون
+    aStream=st;
     const c=ac();const src=c.createMediaStreamSource(aStream);
     an=c.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=.5;src.connect(an);
     fbuf=new Float32Array(an.frequencyBinCount);
     S.a.on=true;S.a.base=null;S.a.mbase=null;S.a.n=0;
-    const loop=()=>{audioTick();aTimer=setTimeout(loop,S.eco?300:100)};loop();
+    const loop=()=>{if(g!==runGen)return;audioTick();aTimer=setTimeout(loop,S.eco?300:100)};loop();
   }catch{S.a.note='دسترسی میکروفون داده نشد'}
 }
 function band(lo,hi){
@@ -256,6 +368,7 @@ function band(lo,hi){
 function audioTick(){
   const A=S.a;if(!A.on)return;
   S.dg.aud++;
+  if(AC&&AC.state==='suspended'){try{AC.resume()}catch{}}   // وب‌ویو در پس‌زمینه گاهی صدا را می‌خواباند
   an.getFloatFrequencyData(fbuf);
   const low=band(70,350),mid=band(500,4000);
   if(now()<A.mute){return}
@@ -313,7 +426,7 @@ function frame(){
   const d=octx.getImageData(0,0,W,H).data;
   if(S.mode==='pulse'){pulseSample(d);return}
   if(!S.run)return;
-  const C=S.c,t=now(),dt=Math.max(.02,t-lastFrame);lastFrame=t;
+  const C=S.c,t=now(),dt=Math.max(.02,t-lastFrame);lastFrame=t;BG.camStale=false;
   let sum=0;
   for(let i=0,p=0;i<W*H;i++,p+=4){const g=.299*d[p]+.587*d[p+1]+.114*d[p+2];cur[i]=g;sum+=g}
   const gain=clamp(100/(sum/(W*H)+1),1,12); // تقویت نور برای تاریکی
@@ -369,9 +482,9 @@ async function setTorch(on){
 
 /* ---------- لرزش زمین ---------- */
 let vTimer=null;
-function onMotion(e){
+function onMotion(e,tt){
   const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;
-  const V=S.v,m=Math.hypot(a.x,a.y,a.z),t=now();
+  const V=S.v,m=Math.hypot(a.x,a.y,a.z),t=tt!=null?tt:now();
   V.g0+=(m-V.g0)*.02;V.buf.push([t,m-V.g0]);V.last=t;
   while(V.buf.length&&t-V.buf[0][0]>4)V.buf.shift();
   S.dg.mot++;
@@ -379,10 +492,12 @@ function onMotion(e){
   while(V.raw.length&&t-V.raw[0][0]>8)V.raw.shift();
 }
 async function startMotion(){
+  const g=runGen;
   try{
     if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){
       if(await DeviceMotionEvent.requestPermission()!=='granted')throw 0;
     }
+    if(g!==runGen)return;
     window.addEventListener('devicemotion',onMotion);
     S.v.on=true;S.v.buf=[];S.v.raw=[];S.v.last=0;
     vTimer=setInterval(vibTick,1000);
@@ -435,9 +550,11 @@ function reportSnap(){
 }
 function buildReportData(){
   const R=S.rec,snap=S.run?reportSnap():((R&&R.snap)||reportSnap());
-  return{meta:{generated:new Date().toISOString(),version:'v14',durationSec:R?Math.round((S.run?now():(R.endT||now()))-R.t0):0},
+  return{meta:{generated:new Date().toISOString(),version:'v15',durationSec:R?Math.round((S.run?now():(R.endT||now()))-R.t0):0},
     config:{full:S.full,sens:S.sens,eco:S.eco,silent:S.silent,hap:S.hap},
     samples:R?R.samples:[],events:R?R.events:[],tracks:snap.tracks,vib:snap.vib,anomaly:snap.anomaly,brain:snap.brain,learner:snap.learner,diag:S.br.diag,
+    ident:S.ap.id&&S.ap.id.ok&&window.IdentCore?{summary:window.IdentCore.summarize(S.ap.id),list:S.ap.id.list.map(x=>({label:x.label,p:+x.p.toFixed(3)})),feedback:S.ap.IL?S.ap.IL.d.fb:0}:null,
+    background:{service:BG.active,hiddenSec:Math.round(BG.hiddenSec),nativeMotion:BG.hiddenMot},
     device:{ua:navigator.userAgent||'',screen:(window.screen?screen.width+'×'+screen.height:''),tz:(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone}catch{return ''}})()}};
 }
 async function deliverFile(name,text,type){
@@ -466,11 +583,14 @@ async function collectDiag(){
     mag:{running:!!(an&&an.running()),raw:!!(an&&an.rawOk()),B:an?an.live().B:null},
     ap:{trackerOn:!!S.ap.tk,learnerCount:S.ap.L?S.ap.L.count():0},
     brain:S.full?(sm?{loaded:true,ready:sm.ready,balAcc:sm.balAcc,labeled:sm.labeled,drift:sm.drift}:{loaded:true,ready:false,labeled:0}):{loaded:false},
-    cal:{q:S.cal&&S.cal.done?S.cal.q:null}};
+    cal:{q:S.cal&&S.cal.done?S.cal.q:null},
+    bg:{plugin:!!bgPlug(),active:BG.active,notif:BG.notif,battery:BG.battery,hiddenSec:BG.hiddenSec+(BG.hidden?now()-BG.hiddenAt:0),hiddenMot:BG.hiddenMot,camStale:BG.camStale,err:BG.err},
+    mem:MEM?(()=>{let i={},st={};try{i=MEM.info();st=MEM.status()}catch{}return{ok:!i.error,sizeKB:i.sizeKB,sessions:S.ap.L?S.ap.L.d.sess:null,mirror:capFs()?memMirrorOk:undefined}})():undefined,
+    ident:{on:!!(window.IdentCore&&S.ap.IL),fb:S.ap.IL?S.ap.IL.d.fb:0}};
 }
 async function runDiag(){
   const D=window.DiagCore;if(!D){toast('ماژول عیب‌یابی بارگذاری نشده');return null}
-  const r=D.evaluate(await collectDiag());S.br.diag=r;
+  const raw=await collectDiag();const r=D.evaluate(raw);S.br.diag=r;S.br.diagRaw=raw;
   const ul=$('#diagList');if(ul){ul.textContent='';
     for(const c of r.checks){const li=document.createElement('li');li.className=c.status;
       const b=document.createElement('b');b.textContent={fail:'مشکل',warn:'هشدار',ok:'سالم',info:'اطلاع',na:'—'}[c.status];li.appendChild(b);
@@ -481,16 +601,41 @@ async function runDiag(){
   return r;
 }
 
+
+function fullDiagText(){
+  const D=window.DiagCore;if(!D)return'ماژول عیب‌یابی بارگذاری نشده';
+  const raw=S.br.diagRaw||{},r=S.br.diag||D.evaluate(raw),A=S.ap,C=window.Capacitor,n=navigator;
+  let scr='';try{scr=window.screen?screen.width+'×'+screen.height:''}catch{}
+  let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone}catch{}
+  const device={userAgent:n.userAgent||'',screen:scr,timezone:tz,language:n.language||'',online:n.onLine,native:!!(C&&C.isNativePlatform&&C.isNativePlatform()),cores:n.hardwareConcurrency||'?',ramGB:n.deviceMemory||'?',secureContext:window.isSecureContext!==false};
+  const live={running:S.run,level:S.level+' ('+LV[S.level].w+')',threat:(S.threat||0).toFixed(2),sens:S.sens,eco:S.eco,silent:S.silent,fullMode:S.full,
+    mic:S.a.on?S.a.note:'خاموش',cam:S.c.on?S.c.note:'خاموش',vibration:S.v.on?S.v.note:'خاموش',compass:S.hd.on?(S.hd.ok?'کار می‌کند':(S.hd.note||'بدون داده')):'خاموش',
+    background:'service='+BG.active+' hidden='+BG.hidden+' hiddenSec='+Math.round(BG.hiddenSec)+' nativeMotion='+BG.hiddenMot+' camStale='+BG.camStale+(BG.err?' err='+BG.err:''),
+    approaching:A.fz?A.fz.count:0};
+  let memo={};try{if(MEM){const i=MEM.info();memo={ذخیره‌ی_یک‌جا:'فعال',حجم_کیلوبایت:Math.round(i.sizeKB*10)/10,بخش‌ها:Object.keys(i.parts).join('، '),بازیابی_از:i.restoredFrom||'—',خطا:i.error||'—',پشتیبان_فایلی:memMirrorOk===null?'نامشخص':memMirrorOk,مهاجرت_از_کلید_قدیمی:(i.migrated||[]).join('، ')||'—'}}else memo={ذخیره‌ی_یک‌جا:'غیرفعال (کلیدهای قدیمی)'};
+    if(A.L)memo.رد‌پاها=A.L.count();if(A.L)memo.نشست‌ها=A.L.d.sess;if(A.IL){memo.برچسب‌های_نوع=A.IL.d.fb;memo.شمارش_کلاس‌ها=A.IL.counts()}
+    if(S.br.b){const sm=S.br.b.summary();memo.مغز={ready:sm.ready,labeled:sm.labeled,drift:sm.drift}}}catch{}
+  let id=null;if(A.id&&A.id.ok&&window.IdentCore)id={خلاصه:window.IdentCore.summarize(A.id),ماده:window.IdentCore.materialText(A.id),احتمال‌ها:A.id.list.map(x=>x.label+' '+Math.round(x.p*100)+'٪').join(' | '),حسگرهای_دخیل:A.id.modalities,ویژگی‌ها:A.id.features};
+  const lg=LOG.slice(0,40).map(e=>e.t+' '+e.x);
+  const ev=S.rec?S.rec.events.slice(-30).map(e=>e.t+'s ['+e.type+'] '+e.text):[];
+  return D.formatReport({raw,result:r,extra:{app:'v15',time:new Date().toISOString(),device,live,memory:memo,ident:id,errors:ERRS,log:lg.concat(ev)}});
+}
+async function copyText(txt){
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(txt);return true}}catch{}
+  const ta=$('#diagTxt');ta.hidden=false;ta.value=txt;try{ta.focus();ta.select();ta.setSelectionRange(0,txt.length)}catch{}
+  try{return !!document.execCommand('copy')}catch{return false}
+}
+
 /* ---------- مغز یادگیرنده ---------- */
 const NFB=20;
 function initFull(){
   const B=S.br;B.b=null;S.an.events=[];S.an.lastMag=0;S.an.base=null;
   if(!S.full||!window.BrainCore)return;
-  let j=null;try{j=JSON.parse(localStorage.getItem('didehban-brain')||'null')}catch{}
+  const j=memGet('brain');
   B.b=new window.BrainCore.Brain(j,1337);B.b.startSession();
   Object.assign(B,{last:null,x:null,ev:null,explain:[],quiet:0,lastSave:now(),lastT:0,prevH:null,ah:[]});
 }
-function saveBrain(){try{if(S.br.b)localStorage.setItem('didehban-brain',JSON.stringify(S.br.b.toJSON()))}catch{}}
+function saveBrain(){try{if(S.br.b)memSet('brain',S.br.b.toJSON())}catch{}}
 function endFull(){saveBrain();S.br.b=null}
 function anText(ev){
   if(ev.kind==='mag')return 'ناهنجاری مغناطیسی ≈ '+(ev.peak!=null?ev.peak.toFixed(1):'؟')+' µT';
@@ -500,7 +645,7 @@ function anText(ev){
 }
 window.__anomalyHook=ev=>{
   S.an.events.push({kind:ev.kind,time:new Date().toLocaleTimeString('fa-IR'),text:anText(ev)});if(S.an.events.length>100)S.an.events.shift();
-  if(ev.kind==='mag'||ev.kind==='heading')S.an.lastMag=now();
+  if(ev.kind==='mag'||ev.kind==='heading'){S.an.lastMag=now();S.an.peak=ev.peak!=null?ev.peak:(ev.delta!=null?ev.delta:null)}
   recEvent(ev.kind==='mag'||ev.kind==='heading'?'mag':'sound',anText(ev));
 };
 function coupling(){ // هم‌بستگی پوش صدای کم‌بسامد با پوش لرزش در ۶ ثانیه‌ی اخیر (قدم‌ها هم لرزش می‌دهند و هم «تاپ» صدا)
@@ -561,17 +706,55 @@ async function applyFull(){ // روشن/خاموش‌کردن حالت کامل 
 
 /* ---------- ردیاب نزدیک‌شونده‌ها و یادگیری ---------- */
 const fd=(n,d=1)=>(+n).toFixed(d).replace(/\d/g,x=>'۰۱۲۳۴۵۶۷۸۹'[x]).replace('.','٫');
+function initIdent(){
+  const IC=window.IdentCore,A=S.ap;A.id=null;A.idFeat=null;A.idT=0;A.idSince=0;A.idLastTop=null;A.idFbAt=0;
+  if(!IC){A.IL=null;return}
+  A.IL=new IC.Learner(memGet('ident'));A.IL.startSession();
+}
 function initTrack(){
+  initIdent();
   const TC=window.TrackCore,VC=window.VibCore;if(!TC||!VC){S.ap.tk=null;return}
-  let j=null;try{j=JSON.parse(localStorage.getItem('didehban-learn')||'null')}catch{}
+  const j=memGet('learn');
   const A=S.ap;A.L=new TC.Learner(j);A.L.startSession();A.tk=new TC.Tracker({},A.L);A.vf=new TC.VibFusion(A.L);A.vb=new VC.VibBaseline();
   A.sum=null;A.vsum=null;A.fz=null;A.lastCount=0;A.lastJump=0;A.lastSave=now();
 }
-function saveLearn(){try{if(S.ap.L)localStorage.setItem('didehban-learn',JSON.stringify(S.ap.L.toJSON()))}catch{}}
+function saveLearn(){try{if(S.ap.L)memSet('learn',S.ap.L.toJSON());if(S.ap.IL)memSet('ident',S.ap.IL.toJSON())}catch{}}
 function endTrack(){
   const A=S.ap;if(A.tk){for(const t of A.tk.tr)A.tk._finish(t);A.tk.reset()}
   saveLearn();A.tk=null;A.vf=null;A.sum=null;A.vsum=null;A.fz=null;
 }
+
+/* ---------- تشخیص احتمالیِ نوع نزدیک‌شونده ---------- */
+function identTick(){
+  const IC=window.IdentCore,A=S.ap;if(!IC||!A.IL||!S.run)return;
+  const t=now();if(t-A.idT<1)return;A.idT=t;
+  if(t<S.calibUntil){A.id=null;return}
+  const sum=A.sum,vs=A.vsum;
+  const trk=(sum?sum.tracks:[]).find(x=>x.state==='approaching'&&x.live&&!x.recurrent)||null;
+  const vibOn=!!(vs&&(vs.active||vs.machine)),camFresh=S.c.on&&t-lastFrame<2.5;
+  if(!(trk&&camFresh)&&!vibOn){if(A.id&&t-A.idSince>8)A.id=null;return}
+  const an=S.v.an&&t-(S.v.anT||0)<4?S.v.an:null,inp={};
+  if(trk&&camFresh)inp.cam={sizeFrac:trk.sizeFrac,posture:trk.posture,speed:trk.speed,elev:trk.elev,cons:trk.cons,hitRate:trk.hitRate};
+  if(vibOn)inp.vib={cls:vs.cls,f:vs.f,z:an?an.z:null,machine:!!vs.machine};
+  if(S.a.on)inp.audio={sudden:(S.a.exM||0)>20,rumble:(S.a.ex||0)>8,tone:false};
+  if(S.full&&window.__anomaly&&window.__anomaly.running())inp.mag={recent:t-S.an.lastMag<20,peak:S.an.peak};
+  let r;try{r=IC.classify(inp,A.IL)}catch{return}
+  A.id=r;A.idInp=inp;A.idFeat=r.features;A.idSince=t;
+  if(r.ok){
+    if(r.top.id!==A.idLastTop&&r.conf!=='low'){A.idLastTop=r.top.id;recEvent('ident',IC.summarize(r));log('تشخیص احتمالی: '+IC.summarize(r))}
+    A.idFbAt=t;
+  }
+}
+function identFeedback(choice){
+  const IC=window.IdentCore,A=S.ap;
+  if(!IC||!A.IL||!A.idFeat){toast('الان چیزی برای برچسب‌زدن نیست');return}
+  if(choice==='unknown'){A.idFbAt=0;toast('باشد؛ چیزی یاد گرفته نشد');return}
+  const cid=IC.choiceToClass(choice,A.idFeat);
+  if(!cid||!A.IL.observe(A.idFeat,cid)){toast('بازخورد معتبر نبود');return}
+  saveLearn();A.idFbAt=0;recEvent('feedback','برچسب نوع: '+choice);
+  toast('ثبت شد؛ دیده‌بان از این الگو یاد می‌گیرد و برای همیشه نگه می‌دارد');memInfoUi();
+}
+
 const pitchNow=()=>S.pitch!=null&&now()-S.pitchT<2?S.pitch-90:null;
 function vibAnalyze(){
   const V=S.v,A=S.ap,VC=window.VibCore;if(!VC||!A.vb||V.raw.length<200)return null;
@@ -601,13 +784,14 @@ function onOri(e,abs){
 }
 const oriAbsH=e=>onOri(e,true),oriRelH=e=>onOri(e,false);
 async function startCompass(){
-  const C=CC();
+  const C=CC(),g=runGen;
   if(!C){S.hd.note='قطب‌نما در این نسخه نیست';return}
   try{
     if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
       if(await DeviceOrientationEvent.requestPermission()!=='granted')throw 0;
     }
   }catch{S.hd.note='دسترسی قطب‌نما داده نشد';return}
+  if(g!==runGen)return;
   hf=new C.HeadingFilter();oriAbs=false;Object.assign(S.hd,{on:true,ok:false,t:0,jit:null,note:''});
   window.addEventListener('deviceorientationabsolute',oriAbsH);
   window.addEventListener('deviceorientation',oriRelH);
@@ -652,6 +836,11 @@ const meter=$('#meterFill');
 function fuse(){
   if(!S.run)return;
   calTick(now());recTick();
+  if(S.c.on&&now()-lastFrame>2.5&&now()>S.calibUntil){ // دوربین فریم نمی‌دهد (پس‌زمینه یا قطع شدن): امتیاز قدیمی نمی‌ماند
+    BG.camStale=true;S.c.score*=.85;S.c.note='دوربین متوقف';
+    if(!BG.hidden)camRecover(false);
+  }
+  identTick();bgNote();
   if(S.hap&&compassOk()&&now()>=S.calibUntil&&now()-S.lastPoint>2.5){
     const C=CC();
     for(const b of S.blips){if(b.w!=null&&b.l>.5&&Math.abs(C.diff(S.hd.h,b.w*180/Math.PI))<8){S.lastPoint=now();hap([18],.4);break}}
@@ -693,7 +882,10 @@ function reasons(){
   const r=[];if(S.a.score>.3)r.push('صدا');if(S.c.score>.3)r.push('حرکت');if(S.v.score>.3)r.push('لرزش');if(S.ap.fz&&S.ap.fz.count>0)r.push('نزدیک‌شونده');
   return r.length?r.join(' + '):'ترکیب ضعیف سیگنال‌ها';
 }
-function alertUser(l){S.lastAlert=now();buzz(LV[l].vib);beep(l)}
+function alertUser(l){
+  S.lastAlert=now();buzz(LV[l].vib);beep(l);
+  const p=bgPlug();if(p&&BG.active&&BG.hidden){try{p.alert({level:l,title:'دیده‌بان: '+LV[l].w,text:LV[l].adv+(S.ap.id&&S.ap.id.ok&&window.IdentCore?' · '+window.IdentCore.summarize(S.ap.id):'')})}catch{}}
+}
 function side(){return S.c.bear<-.12?'از سمت چپ':S.c.bear>.12?'از سمت راست':'از روبه‌رو'}
 
 /* ---------- نمایش ---------- */
@@ -758,7 +950,15 @@ function updApr(){
       bl.textContent=tx}
     const fb=$('#aprFb');if(fb){if(fz.count>0||S.level>=1)B.lastAlertT=t;fb.hidden=!(B.b&&(t-B.lastAlertT<90))}
   }
-  $('#aprM').textContent='حافظه: '+fa(A.L.count())+' رد‌پای ثبت‌شده · '+fa(A.L.machines().length)+' منبع ماشینی شناخته‌شده · نشست '+fa(A.L.d.sess)+'. اعداد تخمین‌اند (با فرض عرض بدن ۰٫۵ متر).';
+  { const IC=window.IdentCore,box=$('#aprID'),r=A.id;
+    if(box){
+      if(IC&&A.IL){box.hidden=false;
+        if(r&&r.ok){$('#aprI').textContent=IC.summarize(r);$('#aprIM').textContent=IC.materialText(r)+(r.list&&r.list[1]?' | گزینه‌ی بعدی: '+r.list[1].label+' ('+fa(r.list[1].p*100)+'٪)':'')+' | تخمین آماری است، نه قطعی.'}
+        else{$('#aprI').textContent='تشخیص نوع: نشانه‌ی کافی نیست';$('#aprIM').textContent=''}
+        const f=$('#idFb');if(f)f.hidden=!(r&&r.ok&&t-A.idFbAt<90);
+      }else box.hidden=true}
+  }
+  $('#aprM').textContent='حافظه: '+(A.IL?fa(A.IL.d.fb)+' برچسب نوع · ':'')+fa(A.L.count())+' رد‌پای ثبت‌شده · '+fa(A.L.machines().length)+' منبع ماشینی شناخته‌شده · نشست '+fa(A.L.d.sess)+'. اعداد تخمین‌اند (با فرض عرض بدن ۰٫۵ متر).';
 }
 function syncBtns(){
   $('#go').setAttribute('aria-pressed',S.run);$('#go').textContent=S.run?'توقف':'شروع پایش';
@@ -921,7 +1121,10 @@ function pulseDone(){
 
 /* ---------- شروع و توقف ---------- */
 async function start(){
-  S.run=true;S.threat=0;S.level=0;S.blips=[];
+  if(S.run||S.starting)return;S.starting=true;
+  try{await memInit()}catch{}
+  S.starting=false;
+  S.run=true;const g=++runGen;S.threat=0;S.level=0;S.blips=[];BG.hiddenSec=0;BG.hiddenMot=0;BG.camStale=false;BG.hidden=false;
   beginCal();hap([60],2);initTrack();
   S.dg={t0:now(),cam:{n:0,ms:0,shake:0,mean:0},aud:0,mot:0,ori:0,oriAbs:false};recStart();initFull();
   Object.assign(S.a,{score:0,note:'…'});Object.assign(S.c,{score:0,note:'…'});Object.assign(S.v,{score:0,note:'…'});
@@ -930,14 +1133,19 @@ async function start(){
   lockScreen();
   ac(); // اجازه‌ی صدا با لمس کاربر
   await Promise.all([startAudio(),startCam(),startMotion(),startCompass()]);
+  if(g!==runGen)return;   // کاربر وسط راه‌اندازی «توقف» را زده
+  await bgStart();
+  if(g!==runGen){bgStop();return}
   if(S.full&&window.__anomaly&&!window.__anomaly.running()){try{await window.__anomaly.start();S.anTogether=true;recEvent('option','ثبت ناهنجاری مغناطیسی و صدا هم‌زمان با رادار شروع شد')}catch{}}
+  if(g!==runGen)return;
   if(!S.a.on&&!S.c.on&&!S.v.on){toast('هیچ سنسوری در دسترس نبود. دسترسی‌ها را بررسی کن.');stop();return}
-  log('پایش شروع شد');render();
+  log('پایش شروع شد'+(BG.active?' (با سرویس پس‌زمینه)':''));render();
 }
 function stop(){
+  runGen++;S.starting=false;bgStop();
   S.run=false;S.level=0;S.threat=0;if(S.rec){S.rec.snap=reportSnap();S.rec.endT=now()}
   if(S.anTogether&&window.__anomaly){try{window.__anomaly.stop()}catch{}S.anTogether=false}
-  endFull();S.cal=null;S.calibUntil=0;endTrack();stopCompass();
+  endFull();S.cal=null;S.calibUntil=0;endTrack();stopCompass();memMirror(true);
   clearTimeout(aTimer);clearInterval(vTimer);
   if(aStream)aStream.getTracks().forEach(t=>t.stop());
   window.removeEventListener('devicemotion',onMotion);
@@ -945,6 +1153,7 @@ function stop(){
   if(!P.run)stopCam();
   try{wake&&wake.release()}catch{}
   document.body.classList.remove('lv3');
+  { const ab=$('#apr');if(ab)ab.hidden=true }
   $('#state').textContent='متوقف';$('#advice').textContent='برای ادامه «شروع پایش» را بزن.';
   meter.style.width='0';
   document.querySelectorAll('.sensors li').forEach(li=>{li.querySelector('i').style.width='0';li.querySelector('.nt').textContent='خاموش'});
@@ -971,7 +1180,35 @@ $('#bReport').onclick=async()=>{
   toast(how==='share'?'گزارش آماده شد؛ از منوی اشتراک ذخیره کن':'گزارش ذخیره شد: '+r.filename);
 };
 $('#bDiag').onclick=()=>{try{$('#diagDlg').showModal()}catch{}runDiag()};$('#dRun').onclick=runDiag;$('#dClose').onclick=()=>$('#diagDlg').close();
-$('#bLearn').onclick=()=>{if(S.ap.L){S.ap.L.clear();saveLearn()}else{try{localStorage.removeItem('didehban-learn')}catch{}}toast('حافظه‌ی یادگیری پاک شد')};
+$('#dCopy').onclick=async()=>{await runDiag();const txt=fullDiagText();const ok=await copyText(txt);
+  toast(ok?'گزارش کامل کپی شد؛ هر جا خواستی بچسبان':'کپی خودکار ممکن نشد؛ متن انتخاب شده است، دستی کپی کن')};
+$('#dBatt').onclick=()=>{const p=bgPlug();if(!p){toast('فقط در نسخه‌ی نصب‌شده‌ی اندروید معنی دارد');return}p.requestBattery().catch(()=>toast('تنظیمات باز نشد؛ دستی: تنظیمات ← برنامه‌ها ← دیده‌بان ← باتری ← بدون محدودیت'))};
+$('#dShare').onclick=async()=>{await runDiag();const how=await deliverFile('didehban-diagnostic-'+new Date().toISOString().slice(0,10)+'.txt',fullDiagText(),'text/plain');
+  toast(how==='share'?'از منوی اشتراک ذخیره یا ارسال کن':'فایل گزارش ذخیره شد')};
+$('#bLearn').onclick=()=>{
+  if(S.ap.L)S.ap.L.clear();if(S.ap.IL)S.ap.IL.clear();
+  if(S.ap.L||S.ap.IL)saveLearn();
+  memInit().then(()=>{
+    if(MEM){try{if(!S.ap.L)MEM.clear('learn');if(!S.ap.IL)MEM.clear('ident')}catch{}}
+    else if(!S.ap.L){try{localStorage.removeItem('didehban-learn');localStorage.removeItem('didehban-ident')}catch{}}
+    memMirror(true);memInfoUi()});
+  toast('یادگیری ردیاب و تشخیص نوع پاک شد (حافظه‌ی مغز حفظ شد)')};
+$('#bMemOut').onclick=async()=>{
+  await memInit();if(S.run)saveAll();
+  let txt=null;try{if(MEM)txt=MEM.exportText()}catch{}
+  if(!txt){toast('حافظه‌ی یکپارچه در این نسخه فعال نیست');return}
+  const how=await deliverFile('didehban-memory-'+new Date().toISOString().slice(0,10)+'.json',txt,'application/json');
+  toast(how==='share'?'فایل یادگیری آماده شد؛ از منوی اشتراک جایی امن ذخیره کن':'فایل یادگیری ذخیره شد')};
+$('#bMemIn').onclick=()=>{const f=$('#memFile');if(f)f.click()};
+$('#memFile').onchange=async e=>{
+  const f=e.target.files&&e.target.files[0];if(!f)return;
+  await memInit();if(!MEM){toast('حافظه‌ی یکپارچه فعال نیست');return}
+  let txt='';try{txt=await f.text()}catch{toast('فایل خوانده نشد');return}
+  if(S.run)stop();   // اول توقف (که حافظه‌ی فعلی را ذخیره می‌کند)، بعد جایگزینی
+  const r=MEM.importText(txt,'replace');
+  e.target.value='';
+  if(r.ok){memMirror(true);memInfoUi();toast('یادگیری بازیابی شد؛ «شروع پایش» را بزن تا اعمال شود')}else toast('بازیابی نشد: '+r.why)};
+document.querySelectorAll('#idFb button').forEach(b=>{b.onclick=()=>identFeedback(b.getAttribute('data-c'))});
 $('#bCal').onclick=()=>{if(!S.run){toast('اول پایش را شروع کن');return}beginCal();S.threat=0;hap([40],2);toast('کالیبراسیون دوباره شروع شد؛ گوشی را ثابت نگه دار')};
 $('#bView').onclick=()=>{S.showView=!S.showView;syncBtns();if(S.showView&&!S.run)toast('اول پایش را شروع کن')};
 $('#sens').oninput=e=>{S.sens=+e.target.value};
@@ -990,10 +1227,12 @@ $('#lClear').onclick=()=>{LOG=[];try{localStorage.removeItem(LOGKEY)}catch{};$('
 setInterval(fuse,250);
 requestAnimationFrame(radar);
 syncBtns();
-window.__dh={running:()=>S.run,stop,state:S,collectDiag,buildReportData};
+window.__dh={running:()=>S.run,stop,state:S,collectDiag,buildReportData,fullDiagText,identTick,bg:BG,mem:()=>MEM,onNativeMotion};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 </script>
+<script src="memory-core.js"></script>
+<script src="ident-core.js"></script>
 <script src="compass-core.js"></script>
 <script src="vib-core.js"></script>
 <script src="track-core.js"></script>

@@ -68,6 +68,26 @@ function evaluate(m){
   else if(br.ready)add('brain','هوش','مغز یادگیرنده','ok','قابل‌اتکا · دقت متوازن '+Math.round((br.balAcc||0)*100)+'٪ · '+br.labeled+' نمونه');
   else add('brain','هوش','مغز یادگیرنده','info','در حال یادگیری ('+(br.labeled||0)+' از ۲۰۰ نمونه) · هنوز روی هشدار اثر ندارد','پایش را چند ده دقیقه روشن بگذار تا مغز آماده شود.');
   if(m.cal){const q=m.cal.q;add('cal','هوش','کالیبراسیون',q==='ضعیف'?'warn':(q?'ok':(run?'info':'na')),q?'کیفیت '+q:(run?'در حال انجام':'—'),q==='ضعیف'?'گوشی هنگام کالیبراسیون تکان خورد؛ دکمه‌ی «کالیبراسیون دوباره» را در جای ساکن بزن.':'');}
+  /* ---------- پس‌زمینه و حافظه (فقط وقتی داده‌اش داده شده) ---------- */
+  if(m.bg){const b=m.bg;
+    if(!env.native)add('bg','پس‌زمینه','کار در پس‌زمینه','info','اجرای مرورگری: با رفتن به برنامه‌ی دیگر یا خاموش‌شدن صفحه، مرورگر پایش را می‌خواباند','برای کار بدون توقف، نسخه‌ی نصب‌شده‌ی اندروید (APK) را استفاده کن.');
+    else if(!b.plugin)add('bg','پس‌زمینه','سرویس پس‌زمینه','fail','افزونه‌ی بومی پس‌زمینه در این نسخه نیست','APK را با آخرین نسخه‌ی کد دوباره بساز و نصب کن.');
+    else if(run&&!b.active)add('bg','پس‌زمینه','سرویس پس‌زمینه','fail','پایش روشن است ولی سرویس پیش‌زمینه شروع نشده'+(b.err?' ('+b.err+')':''),'اجازه‌ی اعلان و میکروفون را بده؛ در تنظیمات باتری، برنامه را «بدون محدودیت» کن.');
+    else if(run){let st='ok',adv='',d=['سرویس فعال'];
+      if(b.notif===false){st='warn';adv='اجازه‌ی اعلان داده نشده؛ بدون آن اندروید ممکن است سرویس را زودتر ببندد و دکمه‌ی توقف در اعلان دیده نمی‌شود.'}
+      if(b.battery===false){if(st==='ok'){st='warn';adv='برنامه از بهینه‌سازی باتری مستثنا نیست؛ بعضی گوشی‌ها (سامسونگ، شیائومی) پس از چند دقیقه پایش را می‌بندند. تنظیمات ← باتری ← بدون محدودیت.'}d.push('بهینه‌سازی باتری فعال')}
+      if(b.hiddenSec>0){d.push('مدت در پس‌زمینه '+Math.round(b.hiddenSec)+' ثانیه');
+        if(b.hiddenMot!=null&&b.hiddenSec>20&&b.hiddenMot/b.hiddenSec<5){st='warn';adv=(adv?adv+' ':'')+'در پس‌زمینه تقریباً داده‌ی شتاب‌سنج نرسید؛ شاید گوشی سرویس را محدود کرده.'}}
+      if(b.camStale){d.push('دوربین در پس‌زمینه متوقف شد');if(st==='ok')st='info'}
+      add('bg','پس‌زمینه','سرویس پس‌زمینه',st,d.join(' · '),adv)}
+    else add('bg','پس‌زمینه','سرویس پس‌زمینه','na','پایش خاموش است',need);
+  }
+  if(m.mem){const q=m.mem;
+    add('mem','هوش','حافظه‌ی یادگیری (یک‌جا)',q.ok===false?'fail':(q.mirror===false&&env.native?'warn':'ok'),
+      q.ok===false?'ذخیره نمی‌شود':'ذخیره شد'+(q.sizeKB!=null?' · ≈'+Math.round(q.sizeKB)+' کیلوبایت':'')+(q.sessions!=null?' · '+q.sessions+' نشست':'')+(q.mirror?' · نسخه‌ی پشتیبان فایلی دارد':''),
+      q.ok===false?'حافظه‌ی دائمی کار نمی‌کند؛ یادگیری از صفر شروع می‌شود. «ذخیره‌ی فایل یادگیری» را بزن و فایل را نگه دار.':(q.mirror===false&&env.native?'نسخه‌ی پشتیبان فایلی ساخته نشد؛ با پاک‌شدن داده‌ی برنامه یادگیری از بین می‌رود. «ذخیره‌ی فایل یادگیری» را گاهی بزن.':''));
+  }
+  if(m.ident)add('ident','هوش','تشخیص نوع نزدیک‌شونده',m.ident.on?'ok':(run?'info':'na'),m.ident.on?('فعال · '+(m.ident.fb||0)+' بازخورد آموخته'):(run?'ماژول بارگذاری نشده':'پایش خاموش است'),'');
   C.sort((a,b)=>ORDER[a.status]-ORDER[b.status]);
   const n={fail:0,warn:0,ok:0,info:0,na:0};C.forEach(c=>n[c.status]++);
   const scored=C.filter(c=>c.status==='ok'||c.status==='warn'||c.status==='fail');
@@ -76,5 +96,30 @@ function evaluate(m){
   const text={fail:'مشکل جدی دارد',warn:'قابل استفاده، با هشدار',ok:'سالم'}[overall];
   return{checks:C,counts:n,score,overall,text,advice:C.filter(c=>c.advice&&(c.status==='fail'||c.status==='warn')).map(c=>({area:c.area,name:c.name,status:c.status,text:c.advice}))};
 }
-return{evaluate};
+/* گزارش متنیِ کامل و قابل کپی. ورودی: {result, raw, extra:{errors,log,memory,ident,app,device}} */
+function formatReport(d){
+  d=d||{};const r=d.result||evaluate(d.raw||{}),ex=d.extra||{},L=[];
+  const ST={fail:'مشکل',warn:'هشدار',ok:'سالم',info:'اطلاع',na:'—'};
+  const H=t=>{L.push('');L.push('═══ '+t+' ═══')};
+  L.push('گزارش عیب‌یابی دیده‌بان');
+  L.push('زمان: '+(ex.time||new Date().toISOString())+(ex.app?' · نسخه '+ex.app:''));
+  H('خلاصه');L.push('وضعیت کلی: '+r.text+' · امتیاز '+r.score+' از ۱۰۰');
+  L.push('مشکل: '+r.counts.fail+' · هشدار: '+r.counts.warn+' · سالم: '+r.counts.ok+' · اطلاع: '+r.counts.info+' · سنجیده‌نشده: '+r.counts.na);
+  H('مشکل‌ها و راه‌حل');
+  if(!r.advice.length)L.push('مشکلی پیدا نشد.');
+  r.advice.forEach((a,i)=>{L.push((i+1)+'. ['+ST[a.status]+'] '+a.name+' ('+a.area+')');L.push('   راه‌حل: '+a.text)});
+  H('همه‌ی بررسی‌ها');
+  r.checks.forEach(c=>L.push('['+ST[c.status]+'] '+c.area+' / '+c.name+(c.detail?' — '+c.detail:'')));
+  const dev=ex.device||{};if(Object.keys(dev).length){H('دستگاه و محیط');for(const k of Object.keys(dev))L.push(k+': '+dev[k])}
+  const live=ex.live||{};if(Object.keys(live).length){H('وضعیت زنده');for(const k of Object.keys(live))L.push(k+': '+live[k])}
+  const mem=ex.memory;if(mem){H('حافظه‌ی یادگیری');for(const k of Object.keys(mem))L.push(k+': '+(typeof mem[k]==='object'?JSON.stringify(mem[k]):mem[k]))}
+  const id=ex.ident;if(id){H('تشخیص نوع');for(const k of Object.keys(id))L.push(k+': '+(typeof id[k]==='object'?JSON.stringify(id[k]):id[k]))}
+  const er=Array.isArray(ex.errors)?ex.errors:[];H('خطاهای ثبت‌شده‌ی برنامه ('+er.length+')');
+  if(!er.length)L.push('هیچ خطایی ثبت نشده.');er.slice(-30).forEach(e=>L.push((e.t||'')+' '+(e.m||'')+(e.s?' @'+e.s:'')));
+  const lg=Array.isArray(ex.log)?ex.log:[];H('رویدادهای اخیر ('+lg.length+')');lg.slice(-40).forEach(e=>L.push(typeof e==='string'?e:((e.t!=null?e.t+'s ':'')+(e.k?'['+e.k+'] ':'')+(e.m||''))));
+  H('داده‌ی خام (برای توسعه‌دهنده)');
+  try{L.push(JSON.stringify(d.raw||{}))}catch{L.push('(ناممکن)')}
+  return L.join('\n');
+}
+return{evaluate,formatReport};
 });

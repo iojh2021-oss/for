@@ -6,7 +6,7 @@ ROOT=..
 
 rm -rf www android node_modules assets
 mkdir -p www assets
-for f in index.html manifest.json icon.svg pupil.js pupil-core.js anomaly.js anomaly-core.js vision.js vision-core.js mosquito.js mosquito-core.js radiation.js radiation-core.js compass-core.js vib-core.js track-core.js brain-core.js diag-core.js report-core.js; do
+for f in index.html manifest.json icon.svg pupil.js pupil-core.js anomaly.js anomaly-core.js vision.js vision-core.js mosquito.js mosquito-core.js radiation.js radiation-core.js compass-core.js vib-core.js track-core.js brain-core.js diag-core.js report-core.js memory-core.js ident-core.js; do
   cp "$ROOT/$f" www/
 done
 if [ -d "$ROOT/mp" ]; then cp -r "$ROOT/mp" www/mp; else echo "WARNING: پوشه‌ی mp (مدل چهره) پیدا نشد؛ اسکن مردمک کار نمی‌کند"; fi
@@ -36,11 +36,24 @@ add='''
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.compass" android:required="false" />
 '''
-assert '</manifest>' in s
+svc='''
+        <service android:name=".MonitorService" android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="microphone|camera|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="سنجش محیط و هشدار (رادار دیده‌بان)" />
+        </service>
+'''
+assert '</manifest>' in s and '</application>' in s
+s=s.replace('</application>',svc+'    </application>',1)
 open(p,'w',encoding='utf-8').write(s.replace('</manifest>',add+'</manifest>'))
 PY
 
@@ -52,8 +65,11 @@ cp templates/*.java "$JAVA/"
 # آیکون (در صورت خطا همان آیکون پیش‌فرض می‌ماند)
 if command -v rsvg-convert >/dev/null 2>&1; then
   rsvg-convert -w 1024 -h 1024 "$ROOT/icon.svg" -o assets/icon-only.png || true
-  npm install --no-save --no-audit --no-fund @capacitor/assets >/dev/null 2>&1 || true
-  npx capacitor-assets generate --android --iconBackgroundColor '#170f0e' --iconBackgroundColorDark '#170f0e' || echo "icon step skipped"
+  if timeout 180 npm install --no-save --no-audit --no-fund @capacitor/assets >/dev/null 2>&1 && [ -x node_modules/.bin/capacitor-assets ]; then
+    timeout 180 node_modules/.bin/capacitor-assets generate --android --iconBackgroundColor '#170f0e' --iconBackgroundColorDark '#170f0e' || echo "icon step skipped"
+  else
+    echo "icon step skipped (tool unavailable)"
+  fi
 fi
 
 npx cap sync android

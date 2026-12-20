@@ -20,10 +20,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
+      - name: Install stable debug signing key
+        # بدون این مرحله هر بار یک کلید تصادفی ساخته می‌شود و APK جدید روی قبلی نصب نمی‌شود (و با حذف، یادگیری پاک می‌شد).
+        # اگر در Settings ← Secrets مقدار KEYSTORE_B64 (base64 یک keystore با alias=androiddebugkey و رمز android) گذاشته باشی از آن استفاده می‌شود؛
+        # وگرنه کلید داخل ریپو (native/signing/didehban-debug.keystore) که ثابت است.
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore; echo "using secret keystore";
+          else cp native/signing/didehban-debug.keystore ~/.android/debug.keystore; echo "using repo keystore"; fi
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i "fingerprint\|androiddebugkey"
       - name: Install icon tools
         run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
       - name: Build APK

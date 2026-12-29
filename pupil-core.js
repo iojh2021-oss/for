@@ -212,10 +212,144 @@ function analyzePLR(series,onset,offset,opt){
     curve:{t0:rs.t0,fs,x:Array.from(sm)}};
 }
 
+
+/* ================= تحلیل نسخه‌ی ۲ (PLR v2) =================
+   تفاوت با analyzePLR:
+   • نرخ نمونه‌برداری از زمان‌مُهر واقعی فریم‌ها برآورد می‌شود (نه ثابت ۳۰)، هموارسازی بر حسب ثانیه است؛
+   • مسیر انقباض با یک مدل لجستیک برازش می‌شود (کم‌نوفه‌تر از آستانه‌گذاری روی منحنی هموار)؛
+   • «لحظه‌ی واقعی رسیدن نور» از جهش روشنایی خود فیلم پیدا می‌شود، نه از لحظه‌ی دستور نرم‌افزاری؛
+   • چند اسکن پشت‌سرهم با میانه‌ی وزنی ترکیب می‌شوند و پراکندگی (تکرارپذیری) گزارش می‌شود.
+   آستانه‌ها و تعریف‌ها تجربی‌اند و با دستگاه بالینی اعتبارسنجی نشده‌اند. */
+function estimateFs(t){
+  const dts=[];for(let i=1;i<t.length;i++){const d=t[i]-t[i-1];if(d>0&&d<.25)dts.push(d)}
+  if(dts.length<8)return 30;return clamp(1/median(dts),15,120);
+}
+/* لحظه‌ی واقعی تغییر نور: lum سری روشنایی کروپ چشم؛ nominal لحظه‌ی دستور نرم‌افزاری.
+   خروجی {t,jump,found}. اگر جهش پیدا نشد همان nominal برمی‌گردد. */
+function detectLightOnset(t,lum,nominal,opt){
+  opt=opt||{};const back=opt.back==null?.15:opt.back,fwd=opt.fwd==null?.7:opt.fwd;
+  const T=[],L=[];for(let i=0;i<t.length;i++)if(lum[i]===lum[i]&&lum[i]>=0){T.push(t[i]);L.push(lum[i])}
+  if(T.length<12)return{t:nominal,found:false,jump:0};
+  const base=[];for(let i=0;i<T.length;i++)if(T[i]>=nominal-1.2&&T[i]<nominal-back)base.push(L[i]);
+  if(base.length<6)return{t:nominal,found:false,jump:0};
+  const b=median(base),sd=Math.max(.35,mad(base,b),.004*b);
+  const need=Math.max(5*sd,.05*Math.max(b,20));
+  for(let i=0;i<T.length-1;i++){
+    if(T[i]<nominal-back||T[i]>nominal+fwd)continue;
+    if(L[i]-b>=need&&L[i+1]-b>=need){ // دو فریم پیاپی بالاتر از آستانه
+      // درون‌یابی بین فریم قبلی و این فریم
+      let tt=T[i];if(i>0&&L[i-1]<b+need){const a=L[i-1],c=L[i],f=clamp((b+need-a)/Math.max(1e-6,c-a));tt=T[i-1]+f*(T[i]-T[i-1])}
+      return{t:tt,found:true,jump:(L[i]-b)/Math.max(b,1)};
+    }
+  }
+  return{t:nominal,found:false,jump:0};
+}
+/* برازش لجستیک D(t)=D0−A·σ((t−tm)/w) روی پنجره‌ی انقباض؛ A با کمترین مربعات بسته، tm و w با جست‌وجوی شبکه‌ای دو مرحله‌ای */
+function fitConstriction(T,D,D0,t0,t1){
+  const idx=[];for(let i=0;i<T.length;i++)if(T[i]>=t0&&T[i]<=t1&&D[i]===D[i])idx.push(i);
+  if(idx.length<8)return null;
+  const y=idx.map(i=>D0-D[i]),tt=idx.map(i=>T[i]);
+  const sig=z=>1/(1+Math.exp(-z));
+  const sse=(tm,w)=>{let sxy=0,sxx=0;const s=tt.map(t=>sig((t-tm)/w));for(let k=0;k<s.length;k++){sxy+=y[k]*s[k];sxx+=s[k]*s[k]}
+    if(sxx<1e-12)return null;const A=Math.max(0,sxy/sxx);let e=0;for(let k=0;k<s.length;k++){const r=y[k]-A*s[k];e+=r*r}return{A,e}};
+  let best=null;
+  const scan=(tmLo,tmHi,tmN,wLo,wHi,wN)=>{
+    for(let a=0;a<=tmN;a++){const tm=tmLo+(tmHi-tmLo)*a/tmN;
+      for(let b=0;b<=wN;b++){const w=wLo*Math.pow(wHi/wLo,b/wN);const r=sse(tm,w);
+        if(r&&(!best||r.e<best.e))best={tm,w,A:r.A,e:r.e}}}
+  };
+  scan(t0+.05,t1,40,.025,.5,24);
+  if(!best)return null;
+  const dt=(t1-t0)/40,w0=best.w;
+  scan(best.tm-dt,best.tm+dt,20,w0/1.4,w0*1.4,16);
+  let sy=0,sy2=0;for(const v of y){sy+=v;sy2+=v*v}
+  const sst=sy2-sy*sy/y.length;
+  return{tm:best.tm,w:best.w,A:best.A,rmse:Math.sqrt(best.e/y.length),r2:sst>1e-12?clamp(1-best.e/sst,0,1):0,n:y.length};
+}
+function analyzePLR2(series,onset,offset,opt){
+  opt=opt||{};
+  const fsEst=estimateFs(series.t),fs=clamp(Math.round(fsEst),24,60);
+  const rs=resample(series.t,series.d,series.q,fs,.35);
+  if(!rs)return{ok:false,why:'داده‌ی معتبر کافی نیست'};
+  const sm=smooth(rs.x,Math.max(1,.04*fs)),T=i=>rs.t0+i/fs,I=t=>Math.round((t-rs.t0)*fs);
+  const Ts=Array.from(sm,(_,i)=>T(i));
+  const valid=(a,b)=>{let c=0;for(let i=Math.max(0,I(a));i<=Math.min(sm.length-1,I(b));i++)if(sm[i]===sm[i])c++;return c};
+  const base=[],raw=[];
+  for(let i=Math.max(0,I(onset-1.5));i<=Math.min(sm.length-1,I(onset-.05));i++)if(sm[i]===sm[i]){base.push(sm[i]);if(rs.x[i]===rs.x[i])raw.push(rs.x[i])}
+  if(base.length<.4*fs)return{ok:false,why:'خط پایه‌ی معتبر نیست'};
+  const D0=median(base),noise=Math.max(.002,mad(raw,median(raw)));
+  const winEnd=Math.min(offset,onset+3.2);
+  let Dmin=Infinity,imin=-1;const hw=Math.max(2,Math.round(.1*fs));
+  for(let i=I(onset)+hw;i<=Math.min(sm.length-hw-1,I(winEnd));i++){
+    let s=0,c=0;for(let k=-hw;k<=hw;k++){const v=sm[i+k];if(v===v){s+=v;c++}}
+    if(c>=hw+2&&s/c<Dmin){Dmin=s/c;imin=i}
+  }
+  const respValid=valid(onset,winEnd)/Math.max(1,I(winEnd)-I(onset)+1);
+  if(imin<0||respValid<.5)return{ok:false,why:'واکنش در زمان تحریک دیده نشد'};
+  const constr=(D0-Dmin)/D0;
+  const fit=constr>.03?fitConstriction(Ts,Array.from(sm),D0,onset-.2,Math.min(winEnd,T(imin)+.2)):null;
+  let lat=null,mcv=0,latMethod='none';
+  if(fit&&fit.r2>=.8&&fit.A>2.5*noise){
+    lat=fit.tm-fit.w*Math.log(19)-onset;           // لحظه‌ی رسیدن مدل به ۵٪ دامنه
+    mcv=fit.A/(4*fit.w)/D0*100;                      // بیشینه‌ی شیب مدل
+    latMethod='model';
+  }else{ // پشتیبان: آستانه‌گذاری روی منحنی هموار
+    const thr=D0-Math.max(2.5*noise,.03*D0);
+    for(let i=I(onset);i<=imin;i++){
+      if(sm[i]<thr){let ok=true;for(let k=1;k<=Math.max(2,Math.round(.1*fs));k++)if(!(sm[i+k]<thr)){ok=false;break}
+        if(ok){const a=sm[i-1],b=sm[i];const f=(a===a&&a>b)?clamp((a-thr)/(a-b)):1;lat=T(i-1+f)-onset;latMethod='threshold';break}}
+    }
+    for(let i=Math.max(1,I(onset));i<=imin&&i<sm.length-1;i++){const dv=(sm[i+1]-sm[i-1])*fs/2;if(dv===dv&&-dv>mcv)mcv=-dv}
+    mcv=mcv/D0*100;
+  }
+  if(lat!=null&&(lat<.05||lat>1.2))lat=lat<.05?null:lat;   // زیر ۵۰ms از نظر فیزیولوژی ممکن نیست
+  let t75=null,adv=null;
+  if(constr>.05){
+    const target=Dmin+.75*(D0-Dmin);
+    for(let i=Math.max(I(offset),imin);i<sm.length;i++)if(sm[i]===sm[i]&&sm[i]>=target){t75=T(i)-offset;break}
+    const tmin=T(imin);let reach=null;
+    for(let i=Math.max(I(offset),imin);i<sm.length;i++)if(sm[i]===sm[i]&&sm[i]>=Dmin+.5*(D0-Dmin)){reach=T(i);break}
+    if(reach!=null&&reach>tmin)adv=.5*(D0-Dmin)*IRIS_MM/(reach-Math.max(tmin,offset)); // میانگین سرعت بازگشت تا ۵۰٪ (mm/s)
+  }
+  // فرار مردمکی: چقدر از انقباض هنگام ادامه‌ی نور برگشته
+  let escape=null;{const a=I(offset-.4),b=I(offset);let s=0,c=0;for(let i=Math.max(0,a);i<=Math.min(sm.length-1,b);i++)if(sm[i]===sm[i]){s+=sm[i];c++}
+    if(c>=2&&constr>.05)escape=clamp((s/c-Dmin)/(D0-Dmin),0,1.5)}
+  let conf=100*clamp(1-noise/.03)*clamp(respValid)*clamp(base.length/(1.3*fs))*clamp(opt.sizeQ==null?1:opt.sizeQ);
+  if(fit)conf*=.6+.4*fit.r2;else if(constr>.05)conf*=.75;
+  if(opt.fsEff!=null&&opt.fsEff<18)conf*=.8;
+  return{ok:true,v:2,D0,Dmin,constr:constr*100,lat,latMethod,mcv,t75,advMMs:adv,escape,noise,conf,
+    D0mm:D0*IRIS_MM,Dminmm:Dmin*IRIS_MM,respValid,fs,fsRaw:fsEst,fit:fit?{r2:fit.r2,A:fit.A*100,tm:fit.tm-onset,w:fit.w,rmse:fit.rmse}:null,
+    curve:{t0:rs.t0,fs,x:Array.from(sm)}};
+}
+/* ترکیب چند اسکن یک چشم: میانه‌ی وزنی با اطمینان؛ پراکندگی معیار تکرارپذیری است */
+function wmedian(v,w){
+  const a=v.map((x,i)=>({x,w:Math.max(.01,w[i])})).sort((p,q)=>p.x-q.x),tot=a.reduce((s,e)=>s+e.w,0);let c=0;
+  for(const e of a){c+=e.w;if(c>=tot/2)return e.x}return a[a.length-1].x;
+}
+function sdOf(v){if(v.length<2)return null;const m=v.reduce((a,b)=>a+b,0)/v.length;return Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/(v.length-1))}
+function combineTrials(list){
+  const ok=(list||[]).filter(a=>a&&a.ok);
+  if(!ok.length)return{ok:false,why:(list&&list.find(a=>a&&a.why)||{}).why||'هیچ اسکن معتبری نبود',trials:0};
+  if(ok.length===1)return Object.assign({},ok[0],{trials:1,of:list.length,sd:null});
+  const w=ok.map(a=>a.conf),g=k=>ok.map(a=>a[k]),gl=ok.map(a=>a.lat).filter(x=>x!=null);
+  const best=ok.reduce((b,a)=>a.conf>b.conf?a:b);
+  const out=Object.assign({},best);
+  for(const k of['D0','Dmin','constr','mcv','D0mm','Dminmm','noise'])out[k]=wmedian(g(k),w);
+  out.lat=gl.length?wmedian(gl,ok.filter(a=>a.lat!=null).map(a=>a.conf)):null;
+  const t75=ok.map(a=>a.t75).filter(x=>x!=null);out.t75=t75.length?wmedian(t75,ok.filter(a=>a.t75!=null).map(a=>a.conf)):null;
+  const sd={constr:sdOf(g('constr')),lat:gl.length>1?sdOf(gl):null,D0mm:sdOf(g('D0mm'))};
+  const rel=Math.max(sd.constr==null?0:sd.constr/Math.max(5,out.constr),sd.D0mm==null?0:sd.D0mm/Math.max(2,out.D0mm));
+  out.conf=clamp(wmedian(g('conf'),w)*(1-clamp(rel,0,.6))*(1+.04*(ok.length-1)),0,100);
+  out.trials=ok.length;out.of=list.length;out.sd=sd;
+  return out;
+}
+
 /* ---------- ارزیابی ----------
    آستانه‌ها تجربی‌اند و روی داده‌ی بالینی کالیبره نشده‌اند. */
 function eyeStatus(m){
   if(!m||!m.ok||m.conf<40)return{k:'unk',t:'نامشخص'};
+  // مردمکِ از قبل کوچک (نور زیاد یا دارو) نمی‌تواند بیشتر منقبض شود؛ «بدون واکنش» اینجا گمراه‌کننده است
+  if(m.D0mm!=null&&m.D0mm<3.3&&m.constr<7)return{k:'unk',t:'نامشخص (مردمک از قبل کوچک است؛ در نور کمتر تکرار کن)'};
   const slowLat=m.lat==null||m.lat>.8;
   if(m.constr>=14&&!slowLat)return{k:'ok',t:'واکنشی'};
   if(m.constr>=7)return{k:'weak',t:'ضعیف / کند'};
@@ -243,5 +377,5 @@ function verdict(L,R,hist){
   }
   return{code,text,adv,flags,left:sL,right:sR};
 }
-return{N,R0,IRIS_MM,measurePupil,analyzePLR,verdict,eyeStatus,median,mad,clamp};
+return{N,R0,IRIS_MM,measurePupil,analyzePLR,analyzePLR2,combineTrials,detectLightOnset,fitConstriction,estimateFs,verdict,eyeStatus,median,mad,clamp};
 });

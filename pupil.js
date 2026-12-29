@@ -61,12 +61,14 @@ app.innerHTML=`<div class="in">
  <canvas id="pvc" width="480" height="640"></canvas>
  <ul id="pChecks"></ul>
  <div id="pLive" aria-live="polite"></div>
+ <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0"><input type="checkbox" id="pDeep"> اسکن عمیق: ۳ تکرار با استراحت (حدود ۴۰ ثانیه) و ترکیب نتایج</label>
  <button id="pGo" disabled>شروع اسکن</button>
  <p id="pMsg"></p>
  <section id="pRes">
   <div id="pVerdict"></div>
   <div id="pCards"></div>
   <canvas id="pChart"></canvas>
+  <p id="pCap" style="font-size:12.5px;color:var(--dim);margin:4px 0"></p>
   <div class="seg"><button id="pSave">ذخیره در پروفایل</button><button id="pAgain">اسکن مجدد</button></div>
   <ul id="pHist"></ul>
  </section>
@@ -117,10 +119,13 @@ async function loadLM(){
 }
 async function openCam(){
   closeCam();
-  ST.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:ST.mode==='front'?'user':'environment'},
-    width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:false});
+  const mk=fr=>({video:{facingMode:{ideal:ST.mode==='front'?'user':'environment'},
+    width:{ideal:1920},height:{ideal:1080},frameRate:fr},audio:false});
+  try{ST.stream=await navigator.mediaDevices.getUserMedia(mk({ideal:60,min:24}))}
+  catch{ST.stream=await navigator.mediaDevices.getUserMedia(mk({ideal:30}))}
   video.srcObject=ST.stream;await video.play();ST.track=ST.stream.getVideoTracks()[0];
   const cap=ST.track.getCapabilities?ST.track.getCapabilities():{};ST.torchOk=!!cap.torch;
+  ST.cap=cap;ST.lock=null;ST.camFps=(ST.track.getSettings&&ST.track.getSettings().frameRate)||null;
   pv.width=480;pv.height=Math.round(480*video.videoHeight/video.videoWidth);
   ST.eyes.R={rs:null,hist:[]};ST.eyes.L={rs:null,hist:[]};
 }
@@ -128,6 +133,29 @@ function closeCam(){
   ST.running=false;ST.gen++;
   if(ST.stream)ST.stream.getTracks().forEach(t=>t.stop());
   ST.stream=ST.track=null;
+}
+/* قفل نوردهی/تعادل سفیدی/فوکوس درست قبل از اسکن: وگرنه با روشن‌شدن نور، نوردهی خودکار
+   کنتراست لبه‌ی مردمک را وسط اندازه‌گیری عوض می‌کند. هرچه گوشی اجازه ندهد در گزارش «اعمال نشد» می‌آید. */
+async function lockCam(){
+  const L={exposure:false,wb:false,focus:false,fps:ST.camFps};
+  if(!ST.track||!ST.track.applyConstraints){ST.lock=L;return L}
+  const cap=ST.cap||{},has=(k,v)=>Array.isArray(cap[k])&&cap[k].includes(v);
+  const tryC=async adv=>{try{await ST.track.applyConstraints({advanced:[adv]});return true}catch{return false}};
+  if(has('exposureMode','manual')||has('exposureMode','continuous')){
+    const st=ST.track.getSettings?ST.track.getSettings():{};
+    if(has('exposureMode','manual')&&st.exposureTime!=null&&cap.exposureTime)L.exposure=await tryC({exposureMode:'manual',exposureTime:st.exposureTime});
+    if(!L.exposure)L.exposure=await tryC({exposureMode:'locked'});
+  }
+  if(has('whiteBalanceMode','manual'))L.wb=await tryC({whiteBalanceMode:'manual'});
+  if(has('focusMode','manual'))L.focus=await tryC({focusMode:'manual'});
+  try{const st=ST.track.getSettings();if(st.frameRate)L.fps=st.frameRate}catch{}
+  ST.lock=L;return L;
+}
+async function unlockCam(){
+  if(!ST.track||!ST.track.applyConstraints)return;
+  const cap=ST.cap||{};
+  for(const [k,v] of[['exposureMode','continuous'],['whiteBalanceMode','continuous'],['focusMode','continuous']])
+    if(Array.isArray(cap[k])&&cap[k].includes(v)){try{await ST.track.applyConstraints({advanced:[{[k]:v}]})}catch{}}
 }
 async function torch(on){
   if(!ST.torchOk)return false;
@@ -177,7 +205,7 @@ function frame(now,meta){
     evalReady(out);
     if(ST.rec&&out){
       for(const k of['R','L']){const e=out[k];if(!e)continue;
-        const bl=e.ear<.15,S=ST.rec.series[k];S.t.push(tsec-ST.rec.t0);S.d.push(e.ratio);S.q.push(bl?0:e.q)}
+        const bl=e.ear<.15,S=ST.rec.series[k];S.t.push(tsec-ST.rec.t0);S.d.push(e.ratio);S.q.push(bl?0:e.q);ST.rec.lum[k].push(e.lum)}
       if(out.R)ST.rec.sizes.push(out.R.irisD);if(out.L)ST.rec.sizes.push(out.L.irisD);
     }
     if(!ST.scanning||ST.mode==='rear')draw(out);
@@ -237,32 +265,75 @@ async function setStim(on){
   return torch(on);
 }
 function big(t){$('#pBig').textContent=t;$('#pMsg').textContent=t?('…'+t):''}
+async function runTrial(rec0,stop){
+  const rec={t0:nowS(),series:{R:{t:[],d:[],q:[]},L:{t:[],d:[],q:[]}},lum:{R:[],L:[]},sizes:[],onset:0,offset:0,nominalOnset:0};
+  ST.rec=rec;
+  await sleep(2500);if(ST.abort)return null;
+  const okOn=await setStim(true);rec.onset=rec.nominalOnset=nowS()-rec.t0;
+  if(!okOn){rec.fail='چراغ';return rec}
+  await sleep(3000);if(ST.abort)return null;
+  await setStim(false);rec.offset=nowS()-rec.t0;
+  await sleep(3500);
+  ST.rec=null;return rec;
+}
 async function scan(){
   if(ST.scanning)return;
   if(ST.mode==='rear'&&!ST.torchOk){$('#pMsg').textContent='این دوربین کنترل چراغ را به مرورگر نمی‌دهد؛ حالت دوربین جلو را امتحان کن.';return}
   ST.scanning=true;ST.abort=false;$('#pGo').disabled=true;$('#pRes').classList.remove('on');
   if(ST.mode==='front'){stim.classList.add('on');stim.style.background='#1b1b1b'}
-  const stop=async msg=>{ST.rec=null;await setStim(false);stim.classList.remove('on');ST.scanning=false;$('#pMsg').textContent=msg};
+  const stop=async msg=>{ST.rec=null;await setStim(false);await unlockCam();stim.classList.remove('on');ST.scanning=false;$('#pMsg').textContent=msg};
   stim.onclick=()=>{ST.abort=true};
+  const deep=!!($('#pDeep')&&$('#pDeep').checked),N=deep?3:1;
   for(let n=3;n>0;n--){big(String(n));await sleep(1000);if(ST.abort)return stop('لغو شد.')}
-  big('');
-  const rec={t0:nowS(),series:{R:{t:[],d:[],q:[]},L:{t:[],d:[],q:[]}},sizes:[],onset:0,offset:0};
-  ST.rec=rec;
-  await sleep(2500);if(ST.abort)return stop('لغو شد.');
-  const okOn=await setStim(true);rec.onset=nowS()-rec.t0;
-  if(!okOn)return stop('روشن کردن چراغ ممکن نشد.');
-  await sleep(3000);if(ST.abort)return stop('لغو شد.');
-  await setStim(false);rec.offset=nowS()-rec.t0;
-  await sleep(3500);
+  big('');await lockCam();
+  const recs=[];
+  for(let k=0;k<N;k++){
+    if(k>0){ // استراحت تا مردمک به حالت تاریکی برگردد
+      for(let n=6;n>0;n--){big('استراحت '+fa(n,0)+' — تکرار '+fa(k+1,0)+' از '+fa(N,0));await sleep(1000);if(ST.abort)return stop('لغو شد.')}
+      big('');
+    }
+    const rec=await runTrial(null,stop);
+    if(!rec||ST.abort)return stop('لغو شد.');
+    if(rec.fail)return stop('روشن کردن چراغ ممکن نشد.');
+    recs.push(rec);
+  }
+  await unlockCam();
   ST.rec=null;stim.classList.remove('on');ST.scanning=false;
-  await finish(rec);
+  await finish(recs);
 }
-async function finish(rec){
-  const sizes=rec.sizes.filter(x=>x>0),sizeQ=clamp((PC.median(sizes)-24)/18);
-  const aR=PC.analyzePLR(rec.series.R,rec.onset,rec.offset,{sizeQ}),aL=PC.analyzePLR(rec.series.L,rec.onset,rec.offset,{sizeQ});
+function trialDiag(rec){
+  const t=rec.series.R.t.length>rec.series.L.t.length?rec.series.R.t:rec.series.L.t;
+  const fsE=PC.estimateFs(t);let gaps=0;
+  for(let i=1;i<t.length;i++)if(t[i]-t[i-1]>1.6/fsE)gaps++;
+  return{fs:fsE,drop:t.length>1?gaps/(t.length-1):1,n:t.length};
+}
+/* لحظه‌ی واقعی تغییر نور از خودِ فیلم: میانگین روشنایی دو کروپ چشم */
+function refineOnset(rec){
+  const a=rec.series.R.t.length>=rec.series.L.t.length?'R':'L',t=rec.series[a].t,lum=rec.lum[a];
+  const o=PC.detectLightOnset(t,lum,rec.nominalOnset);
+  if(o.found&&Math.abs(o.t-rec.nominalOnset)<.6){rec.onset=o.t;rec.onsetFound=true;rec.onsetLag=o.t-rec.nominalOnset}
+  return rec;
+}
+async function finish(recs){
+  if(!Array.isArray(recs))recs=[recs];
+  const LA=[],RA=[],diags=[];
+  recs.forEach((rec,i)=>{
+    refineOnset(rec);
+    const sizes=rec.sizes.filter(x=>x>0),sizeQ=clamp((PC.median(sizes)-24)/18),dg=trialDiag(rec);diags.push(dg);
+    const run=(S)=>{
+      let a=PC.analyzePLR2(S,rec.onset,rec.offset,{sizeQ,fsEff:dg.fs});
+      if(!a.ok){const o=PC.analyzePLR(S,rec.onset,rec.offset,{sizeQ});if(o.ok){a=o;a.v=1}}   // پشتیبان: روش قدیمی
+      a._i=i;return a};
+    LA.push(run(rec.series.L));RA.push(run(rec.series.R));
+  });
+  const aL=PC.combineTrials(LA),aR=PC.combineTrials(RA);
+  const best=Math.max(0,Math.min(recs.length-1,(aL.ok?aL._i:aR.ok?aR._i:0)||0)),rec=recs[best];
   const hist=ST.pid?(await DB.scans(ST.pid)).filter(s=>s.code==='ok').map(s=>({constr:s.constr})):[];
   const v=PC.verdict(aL,aR,hist);
-  ST.result={rec,aL,aR,v,ts:Date.now()};
+  const cap={fs:diags.reduce((x,d)=>x+d.fs,0)/diags.length,drop:diags.reduce((x,d)=>x+d.drop,0)/diags.length,
+    lock:ST.lock,camFps:ST.camFps,trials:recs.length,onsetFound:recs.filter(r=>r.onsetFound).length,
+    lag:recs.filter(r=>r.onsetFound).map(r=>r.onsetLag)};
+  ST.result={rec,aL,aR,v,cap,ts:Date.now()};
   showResult();
 }
 function showResult(){
@@ -279,12 +350,15 @@ function showResult(){
     if(a&&a.ok){
       const rows=[['قطر پایه',fa(a.D0mm,1)+' mm'],['انقباض',fa(a.constr)+'٪'],['تأخیر',a.lat==null?'دیده نشد':fa(a.lat*1000)+' ms'],
         ['سرعت انقباض',fa(a.mcv)+'٪ بر ثانیه'],['بازگشت ۷۵٪',a.t75==null?'—':fa(a.t75,1)+' s'],['اطمینان',fa(a.conf)+'٪']];
+      if(a.trials>1&&a.sd)rows.push(['تکرارپذیری','± '+fa(a.sd.constr==null?0:a.sd.constr,1)+' واحد انقباض ('+fa(a.trials,0)+' از '+fa(a.of,0)+' اسکن)']);
       const dl=document.createElement('dl');for(const[k,x]of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=x;dl.append(dt,dd)}
       d.appendChild(dl);
     }else{const p=document.createElement('p');p.style.margin='0';p.textContent=(a&&a.why)||'داده‌ی کافی نبود';d.appendChild(p)}
     cards.appendChild(d);
   }
   chart(rec,aL,aR);loadHist();
+  const c=ST.result.cap;if(c){const L=c.lock||{},yn=x=>x?'قفل شد':'قفل نشد';
+    $('#pCap').textContent='ثبت: '+fa(c.fs,0)+' فریم بر ثانیه'+(c.camFps?' (درخواستی/گزارش دوربین '+fa(c.camFps,0)+')':'')+'، فریم از دست رفته '+fa(c.drop*100,0)+'٪ | نوردهی '+yn(L.exposure)+'، تعادل سفیدی '+yn(L.wb)+'، فوکوس '+yn(L.focus)+' | لحظه‌ی نور از روی فیلم: '+fa(c.onsetFound,0)+' از '+fa(c.trials,0)}
   $('#pSave').disabled=false;
 }
 function chart(rec,aL,aR){
